@@ -1,0 +1,35 @@
+import os
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from src.routers import items, properties, nearby, route, recommend, chat, news
+
+load_dotenv()
+
+app = FastAPI(title="HandAsset API", version="1.0.0")
+templates = Jinja2Templates(directory="templates")
+
+# ── 라우터 등록 ────────────────────────────────────────────
+app.include_router(items.router)
+app.include_router(properties.router)
+app.include_router(nearby.router)
+app.include_router(route.router)
+app.include_router(recommend.router)
+app.include_router(chat.router)
+app.include_router(news.router)
+
+
+# ── 프론트엔드 ─────────────────────────────────────────────
+@app.get('/', response_class=HTMLResponse)
+def index(request: Request):
+    return templates.TemplateResponse('templates.html', {
+        'request': request,
+        'naver_client_id': os.getenv('NAVER_CLIENT_ID'),
+    })
+
+
+if __name__ == '__main__':
+    import uvicorn
+    uvicorn.run(app, host='0.0.0.0', port=8000)

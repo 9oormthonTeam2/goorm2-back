@@ -1,0 +1,13 @@
+# 환경변수 (API키, DB정보)
+.env
+
+# 파이썬 캐시
+__pycache__/
+*.pyc
+*.pyo
+
+# ML 모델 파일
+모델/*.pkl
+
+# macOS
+.DS_Store
