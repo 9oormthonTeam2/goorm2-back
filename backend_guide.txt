@@ -34,7 +34,7 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
 ├── src/
 │   ├── db.py                     # DB 연결 설정 (SQLAlchemy)
 │   ├── geo.py                    # 지오코딩 스크립트 (주소 → 위경도 변환)
-│   ├── zig_crawl.py              # 직방 API 크롤러 (나중에 API키 생기면 그걸로 대체)
+│   ├── zig_crawl.py              # 직방 API 크롤러 (나중에 API키 생기면 그걸로 변경)
 │   │
 │   ├── routers/                  # API 엔드포인트 모음
 │   │   ├── properties.py         # 매물 목록/상세 API
