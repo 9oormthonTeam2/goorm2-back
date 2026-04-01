@@ -34,7 +34,7 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
 ├── src/
 │   ├── db.py                     # DB 연결 설정 (SQLAlchemy)
 │   ├── geo.py                    # 지오코딩 스크립트 (주소 → 위경도 변환)
-│   ├── zig_crawl.py              # 직방 API 크롤러 (단지ID로 호가 매물 조회)
+│   ├── zig_crawl.py              # 직방 API 크롤러 (나중에 API키 생기면 그걸로 대체)
 │   │
 │   ├── routers/                  # API 엔드포인트 모음
 │   │   ├── properties.py         # 매물 목록/상세 API
@@ -49,7 +49,7 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
 │   │   └── responses.py          # Pydantic 응답 모델 정의
 │   │
 │   └── collectors/
-│       └── load_bus_stops.py     # 버스 정류장 CSV → DB 적재 스크립트
+│       └── load_bus_stops.py     #CSV → DB 적재 스크립트
 
 
 ----------------------------------------------------------------------
@@ -61,9 +61,13 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
   exclusive_area(전용면적㎡), floor, build_year,
   deposit(보증금, 만원), monthly_rent(월세, 만원),
   trade_type(전세/월세), latitude, longitude,
-  region(서울/경기 등), url, source_id, danji_id
+  region(서울/경기 등), url, source_id, danji_id,
+  geog(PostGIS geography, GIST 인덱스),
+  score_transit, score_facility, score_safety (사전 계산된 인프라 점수 0~100),
+  nearest_subway_m, nearest_bus_m (최근접 역/정류장 거리)
   → 현재 오피스텔 전월세 매물 3,734건 보유
   → 좌표는 lease_transactions 테이블의 동일 주소에서 복사 (99.9% 자동 매칭)
+  → 인프라 점수는 최초 1회 일괄 계산되어 저장됨 (신규 매물 추가 시 재계산 필요)
 
 [ lease_transactions ]  —  국토부 전월세 실거래 데이터
   property_type, exclusive_area, floor, build_year,
@@ -88,7 +92,7 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
   id, facility_nm, facility_type, address,
   latitude, longitude, is_harmful(boolean), lawd_cd
   → is_harmful=false: 파출소(337) + 지구대(216)
-  → is_harmful=true: 유해시설 (safemap API에서 수집 예정, 현재 9건 샘플)
+  → is_harmful=true: 유해시설 (safemap API에서 수집 예정, 현재 2건 샘플)
 
 [ cctv ]  —  CCTV 위치
   mng_no(PK), latitude, longitude,
@@ -247,36 +251,36 @@ HARMFUL_API_KEY         safemap 유해시설 API (승인 대기 중)
 6. 거리 계산 방식
 ----------------------------------------------------------------------
 
-모든 반경 검색은 Haversine 공식을 PostgreSQL SQL 안에서 직접 계산합니다.
-별도 PostGIS 확장 없이 동작합니다.
+모든 반경 검색은 PostGIS 확장을 사용합니다.
 
-공식:
-  6371000 * acos(
-    LEAST(1.0,
-      cos(radians(기준위도)) * cos(radians(대상위도))
-      * cos(radians(대상경도) - radians(기준경도))
-      + sin(radians(기준위도)) * sin(radians(대상위도))
-    )
+사용 함수:
+  ST_DWithin(geog_a, geog_b, radius_m)   — 반경 내 필터링 (GIST 인덱스 활용)
+  ST_Distance(geog_a, geog_b)            — 두 지점 간 거리 계산 (미터)
+  ST_MakePoint(lng, lat)                 — 위경도로 Point 생성
+  ST_SetSRID(..., 4326)::geography       — WGS84 geography 타입으로 변환
+  ST_MakeEnvelope(sw_lng, sw_lat, ne_lng, ne_lat, 4326)  — bbox Envelope 생성
+
+사용 예시:
+  WHERE ST_DWithin(
+      geog,
+      ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
+      :radius
   )
-결과 단위: 미터(m)
+
+geography 컬럼(geog)은 6개 테이블에 존재하며 모두 GIST 인덱스가 생성되어 있음:
+  properties, convenience_stores, subway_stations, bus_stops, facilities, cctv
 
 
 ----------------------------------------------------------------------
 7. 주요 참고 사항
 ----------------------------------------------------------------------
 
-- properties 테이블 좌표: lease_transactions에서 주소 일치로 복사 (3729/3734건)
-  미매칭 5건은 geo.py로 네이버 지오코딩 필요
-
-- bus_stops 테이블의 경도 컬럼명이 원래 'longtitude'(오타)였으나
-  'longitude'로 수정 완료 (2026-04-01)
-
-- 유해시설(is_harmful=true) 데이터는 현재 9건(샘플)만 있음.
+- 유해시설(is_harmful=true) 데이터는 현재 2건(샘플)만 있음.
   safemap HARMFUL_API_KEY 승인 후 전체 데이터 수집 예정.
   수집 시 geo.py 실행해서 좌표도 채워야 함.
 
-- 추천 API는 매물 전체를 순회하며 점수를 계산하므로
-  매물 수가 늘어나면 응답 속도가 느려질 수 있음.
-  향후 점수를 미리 계산해 캐싱하는 방식으로 최적화 가능.
+- 추천 API는 사전 계산된 score_transit, score_facility, score_safety 컬럼을 읽어
+  가중치 합산만 수행하므로 응답 속도가 빠름 (약 2초).
+  신규 매물 추가 시에는 해당 매물의 인프라 점수를 재계산해 컬럼에 저장해야 함.
 
 ======================================================================

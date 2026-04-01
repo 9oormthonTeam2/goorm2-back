@@ -39,7 +39,7 @@ if __name__ == '__main__':
         df = pd.read_sql("""
             SELECT DISTINCT ON (address)
                 address
-            FROM facilities
+            FROM properties
             WHERE latitude IS NULL
               AND address IS NOT NULL
             ORDER BY address
@@ -55,8 +55,9 @@ if __name__ == '__main__':
             # 같은 주소의 모든 행에 일괄 업데이트
             with engine.connect() as conn:
                 conn.execute(text("""
-                    UPDATE facilities
-                    SET latitude = :lat, longitude = :lng
+                    UPDATE properties
+                    SET latitude = :lat, longitude = :lng,
+                        geog = ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography
                     WHERE address = :addr
                 """), {"lat": lat, "lng": lng, "addr": row['address']})
                 conn.commit()

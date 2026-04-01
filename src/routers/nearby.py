@@ -6,17 +6,6 @@ from src.models.responses import StoresResponse, TransitResponse, FacilitiesResp
 
 router = APIRouter(prefix="/api", tags=["nearby"])
 
-# Haversine 거리 계산 (미터)
-_HAVERSINE_M = """
-    6371000 * acos(
-        LEAST(1.0,
-            cos(radians(:lat)) * cos(radians(latitude))
-            * cos(radians(longitude) - radians(:lng))
-            + sin(radians(:lat)) * sin(radians(latitude))
-        )
-    )
-"""
-
 
 def _get_property_coords(conn, property_id: int):
     row = conn.execute(
@@ -41,14 +30,20 @@ def get_nearby_stores(
         lat, lng = _get_property_coords(conn, property_id)
 
         rows = conn.execute(
-            text(f"""
+            text("""
                 SELECT
                     id, store_nm, address,
                     latitude, longitude,
-                    ROUND(({_HAVERSINE_M})::numeric, 0) AS distance_m
+                    ROUND(ST_Distance(
+                        geog,
+                        ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography
+                    )::numeric, 0) AS distance_m
                 FROM convenience_stores
-                WHERE latitude IS NOT NULL
-                  AND {_HAVERSINE_M} <= :radius
+                WHERE ST_DWithin(
+                    geog,
+                    ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
+                    :radius
+                )
                 ORDER BY distance_m
                 LIMIT :limit
             """),
@@ -75,28 +70,40 @@ def get_nearby_transit(
         lat, lng = _get_property_coords(conn, property_id)
 
         subway_rows = conn.execute(
-            text(f"""
+            text("""
                 SELECT
                     station_nm, line,
                     latitude::float, longitude::float,
-                    ROUND(({_HAVERSINE_M})::numeric, 0) AS distance_m
+                    ROUND(ST_Distance(
+                        geog,
+                        ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography
+                    )::numeric, 0) AS distance_m
                 FROM subway_stations
-                WHERE latitude IS NOT NULL
-                  AND {_HAVERSINE_M} <= :radius
+                WHERE ST_DWithin(
+                    geog,
+                    ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
+                    :radius
+                )
                 ORDER BY distance_m
             """),
             {"lat": lat, "lng": lng, "radius": radius},
         ).mappings().all()
 
         bus_rows = conn.execute(
-            text(f"""
+            text("""
                 SELECT
                     stop_nm,
                     latitude, longitude,
-                    ROUND(({_HAVERSINE_M})::numeric, 0) AS distance_m
+                    ROUND(ST_Distance(
+                        geog,
+                        ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography
+                    )::numeric, 0) AS distance_m
                 FROM bus_stops
-                WHERE latitude IS NOT NULL
-                  AND {_HAVERSINE_M} <= :radius
+                WHERE ST_DWithin(
+                    geog,
+                    ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
+                    :radius
+                )
                 ORDER BY distance_m
                 LIMIT 30
             """),
@@ -123,22 +130,20 @@ def get_map_facilities(
     type: Optional[str] = Query(None, description="stores | transit | police | (생략=전체)"),
     limit: int = Query(200, ge=1, le=1000),
 ):
-    bbox = {
-        "sw_lat": sw_lat, "sw_lng": sw_lng,
-        "ne_lat": ne_lat, "ne_lng": ne_lng,
-    }
+    # bbox를 PostGIS Envelope로 생성
+    bbox_geog = "ST_MakeEnvelope(:sw_lng, :sw_lat, :ne_lng, :ne_lat, 4326)::geography"
+    bbox = {"sw_lat": sw_lat, "sw_lng": sw_lng, "ne_lat": ne_lat, "ne_lng": ne_lng}
     result: dict = {}
 
     with engine.connect() as conn:
         if type in (None, "stores"):
             rows = conn.execute(
-                text("""
+                text(f"""
                     SELECT id, store_nm AS name, address,
                            latitude, longitude,
                            'store' AS category
                     FROM convenience_stores
-                    WHERE latitude  BETWEEN :sw_lat AND :ne_lat
-                      AND longitude BETWEEN :sw_lng AND :ne_lng
+                    WHERE geog && {bbox_geog}
                     LIMIT :limit
                 """),
                 {**bbox, "limit": limit},
@@ -147,25 +152,23 @@ def get_map_facilities(
 
         if type in (None, "transit"):
             subway = conn.execute(
-                text("""
+                text(f"""
                     SELECT station_nm AS name, line,
                            latitude::float, longitude::float,
                            'subway' AS category
                     FROM subway_stations
-                    WHERE latitude  BETWEEN :sw_lat AND :ne_lat
-                      AND longitude BETWEEN :sw_lng AND :ne_lng
+                    WHERE geog && {bbox_geog}
                 """),
                 bbox,
             ).mappings().all()
 
             bus = conn.execute(
-                text("""
+                text(f"""
                     SELECT stop_nm AS name,
                            latitude, longitude,
                            'bus' AS category
                     FROM bus_stops
-                    WHERE latitude  BETWEEN :sw_lat AND :ne_lat
-                      AND longitude BETWEEN :sw_lng AND :ne_lng
+                    WHERE geog && {bbox_geog}
                     LIMIT :limit
                 """),
                 {**bbox, "limit": limit},
@@ -175,13 +178,12 @@ def get_map_facilities(
 
         if type in (None, "police"):
             rows = conn.execute(
-                text("""
+                text(f"""
                     SELECT id, facility_nm AS name, facility_type,
                            address, latitude, longitude,
                            'police' AS category
                     FROM facilities
-                    WHERE latitude  BETWEEN :sw_lat AND :ne_lat
-                      AND longitude BETWEEN :sw_lng AND :ne_lng
+                    WHERE geog && {bbox_geog}
                     LIMIT :limit
                 """),
                 {**bbox, "limit": limit},
