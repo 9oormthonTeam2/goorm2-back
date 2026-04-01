@@ -1,6 +1,6 @@
 """
-오피스텔 전월세 실거래가 CSV → lease_transactions DB 적재
-실행: python -m src.collectors.load_officetel_rent <csv_path>
+버스 정류장 CSV → bus_stops DB 적재
+실행: python -m src.collectors.load_bus_stops <csv_path>
 """
 import sys
 import os
@@ -19,20 +19,16 @@ if __name__ == '__main__':
     df = pd.read_csv(CSV_PATH, encoding='euc-kr')
     print(f"원본 행 수: {len(df)}")
 
-    # lawdCd, roadnm 제외 (없는 컬럼은 무시)
-    #drop_cols = [c for c in ['lawdCd', 'roadnm','umdNm','jibun','mhouseNm',''] if c in df.columns]
-    #df = df.drop(columns=drop_cols)
-
     # 컬럼명 → DB 컬럼명으로 변환
     df = df.rename(columns={
         '정류장번호':        'id',
         '정류장명':       'stop_nm',
         '위도':       'latitude',
-        '경도':         'longtitude'
+        '경도':         'longitude'
     })
 
-    # facilities 테이블 컬럼만 유지
-    keep_cols = [c for c in ['id', 'stop_nm', 'latitude','longtitude'] if c in df.columns]
+    # bus_stops 테이블 컬럼만 유지
+    keep_cols = [c for c in ['id', 'stop_nm', 'latitude','longitude'] if c in df.columns]
     df = df[keep_cols]
 
     print(f"적재 대상: {len(df)}행")

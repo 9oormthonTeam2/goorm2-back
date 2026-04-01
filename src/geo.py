@@ -39,7 +39,7 @@ if __name__ == '__main__':
         df = pd.read_sql("""
             SELECT DISTINCT ON (address)
                 address
-            FROM convenience_stores
+            FROM facilities
             WHERE latitude IS NULL
               AND address IS NOT NULL
             ORDER BY address
@@ -55,7 +55,7 @@ if __name__ == '__main__':
             # 같은 주소의 모든 행에 일괄 업데이트
             with engine.connect() as conn:
                 conn.execute(text("""
-                    UPDATE convenience_stores
+                    UPDATE facilities
                     SET latitude = :lat, longitude = :lng
                     WHERE address = :addr
                 """), {"lat": lat, "lng": lng, "addr": row['address']})

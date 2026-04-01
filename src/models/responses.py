@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import BaseModel
 from typing import Optional
 
@@ -18,8 +19,6 @@ class PropertyItem(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     region: Optional[str] = None
-    jeonse_ratio: Optional[float] = None
-    turnover_rate: Optional[float] = None
     url: Optional[str] = None
 
 
@@ -41,8 +40,8 @@ class PropertyDetail(PropertyItem):
     source_id: Optional[str] = None
     danji_id: Optional[int] = None
     price: Optional[int] = None
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
     recent_summary: Optional[RecentSummary] = None
 
 
@@ -140,3 +139,49 @@ class PropertyNewsResponse(BaseModel):
     query: str
     total: int
     items: list[NewsItem]
+
+
+# ── 추천 (구해줘! 자취방) ───────────────────────────────────
+
+class ScoreDetail(BaseModel):
+    transit: float
+    facility: float
+    safety: float
+
+class RecommendItem(BaseModel):
+    id: int
+    title: Optional[str] = None
+    address: Optional[str] = None
+    deposit: Optional[int] = None
+    monthly_rent: Optional[int] = None
+    trade_type: Optional[str] = None
+    exclusive_area: Optional[float] = None
+    floor: Optional[int] = None
+    build_year: Optional[int] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    total_score: float
+    scores: ScoreDetail
+    nearest_subway_m: Optional[float] = None
+    nearest_bus_m: Optional[float] = None
+
+class RecommendResponse(BaseModel):
+    total: int
+    weights: ScoreDetail
+    items: list[RecommendItem]
+
+
+# ── 챗봇 ───────────────────────────────────────────────────
+
+class ChatPropertyCard(BaseModel):
+    id: int
+    title: Optional[str] = None
+    address: Optional[str] = None
+    deposit: Optional[int] = None
+    monthly_rent: Optional[int] = None
+    trade_type: Optional[str] = None
+
+class ChatResponse(BaseModel):
+    session_id: str
+    reply: str
+    property_cards: list[ChatPropertyCard] = []

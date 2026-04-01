@@ -92,11 +92,11 @@ def get_nearby_transit(
             text(f"""
                 SELECT
                     stop_nm,
-                    latitude, longtitude AS longitude,
-                    ROUND(({_HAVERSINE_M.replace('longitude', 'longtitude')})::numeric, 0) AS distance_m
+                    latitude, longitude,
+                    ROUND(({_HAVERSINE_M})::numeric, 0) AS distance_m
                 FROM bus_stops
                 WHERE latitude IS NOT NULL
-                  AND {_HAVERSINE_M.replace('longitude', 'longtitude')} <= :radius
+                  AND {_HAVERSINE_M} <= :radius
                 ORDER BY distance_m
                 LIMIT 30
             """),
@@ -161,11 +161,11 @@ def get_map_facilities(
             bus = conn.execute(
                 text("""
                     SELECT stop_nm AS name,
-                           latitude, longtitude AS longitude,
+                           latitude, longitude,
                            'bus' AS category
                     FROM bus_stops
-                    WHERE latitude    BETWEEN :sw_lat AND :ne_lat
-                      AND longtitude  BETWEEN :sw_lng AND :ne_lng
+                    WHERE latitude  BETWEEN :sw_lat AND :ne_lat
+                      AND longitude BETWEEN :sw_lng AND :ne_lng
                     LIMIT :limit
                 """),
                 {**bbox, "limit": limit},

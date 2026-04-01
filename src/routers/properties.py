@@ -15,7 +15,7 @@ def get_properties(
     q:       Optional[str]       = Query(None, description="단지명·주소 검색"),
     region:  Optional[list[str]] = Query(None, description="서울, 경기, 인천"),
     type:    Optional[list[str]] = Query(None, description="아파트, 오피스텔, 연립다세대, 단독다가구"),
-    notable: Optional[str]       = Query(None, description="전세가율90 | 회전율200"),
+
     page:    int                  = Query(1, ge=1),
     limit:   int                  = Query(20, ge=1, le=100),
 ):
@@ -37,12 +37,6 @@ def get_properties(
         conditions.append("property_type = ANY(:ptype)")
         params['ptype'] = type
 
-    # 주목 매물 필터 (Step 2 데이터 준비 후 활성화)
-    if notable == '전세가율90':
-        conditions.append("jeonse_ratio >= 90")
-    elif notable == '회전율200':
-        conditions.append("turnover_rate >= 200")
-
     where = " AND ".join(conditions)
     offset = (page - 1) * limit
     params['limit'] = limit
@@ -53,8 +47,7 @@ def get_properties(
             id, property_type, title, address,
             exclusive_area, floor, build_year,
             deposit, monthly_rent, trade_type,
-            latitude, longitude, region,
-            jeonse_ratio, turnover_rate, url
+            latitude, longitude, region, url
         FROM properties
         WHERE {where}
         ORDER BY id
