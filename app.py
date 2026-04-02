@@ -25,10 +25,7 @@ app.include_router(news.router)
 # ── 프론트엔드 ─────────────────────────────────────────────
 @app.get('/', response_class=HTMLResponse)
 def index(request: Request):
-    return templates.TemplateResponse('templates.html', {
-        'request': request,
-        'naver_client_id': os.getenv('NAVER_CLIENT_ID'),
-    })
+    return RedirectResponse(url='/docs')
 
 
 if __name__ == '__main__':
