@@ -34,7 +34,8 @@ app.include_router(news.router)
 # ── 프론트엔드 ─────────────────────────────────────────────
 @app.get('/', response_class=HTMLResponse)
 def index(request: Request):
-    return RedirectResponse(url='/docs')
+    html_path = Path(__file__).parent / "templates" / "templates.html"
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
 
 
 if __name__ == '__main__':
