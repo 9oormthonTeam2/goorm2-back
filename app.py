@@ -1,7 +1,8 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from src.routers import items, properties, nearby, route, recommend, chat, news
@@ -9,7 +10,7 @@ from src.routers import items, properties, nearby, route, recommend, chat, news
 load_dotenv()
 
 app = FastAPI(title="HandAsset API", version="1.0.0")
-templates = Jinja2Templates(directory="templates")
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 # ── 라우터 등록 ────────────────────────────────────────────
 app.include_router(items.router)
