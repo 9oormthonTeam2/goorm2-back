@@ -1,0 +1,22 @@
+# Database
+DATABASE_URL=postgresql://neondb_owner:npg_3j9kvagpKEcm@ep-dark-leaf-anndg0di.c-6.us-east-1.aws.neon.tech/neondb?sslmode=require
+
+# Naver Maps API
+NAVER_CLIENT_ID=cr4putx8di
+NAVER_CLIENT_SECRET=75qtM7RnGzdobz01qwoqvvPMX1a0kPXlUwaq5iCA
+
+# 국토교통부 공공데이터 API
+PUBLIC_DATA_SERVICE_KEY=a3a2cb21464ff95502c9f1acbb80b7a692d2d9d35ea6348fd5d5be74f6b333cb
+
+# TMAP API (Step 4 - 경로 계산)
+TMAP_REST_API_KEY=JWGnPiwGkd3QsP4fnJGJu7akfWJv9zLI6tiLzK22
+
+# Claude API (Step 6 - 홈즈 AI 챗봇)
+GEMINI_API_KEY=AIzaSyBSCIFMc8bOEbCpwcvDtY06zWhPMfL2Zmo
+
+#네이버 뉴스 검색 API(매물 관련 뉴스)
+NAVER_NEWS_CLIENT_ID=rDGy3C9yVbvQc7aLakBT                                                                                                                  
+NAVER_NEWS_CLIENT_SECRET=8aUotgovSu 
+
+#유해시설 API
+HARMFUL_API_KEY=BWS795XW-BWS7-BWS7-BWS7-BWS795XWMC
