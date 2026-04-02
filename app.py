@@ -4,12 +4,21 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from fastapi.middleware.cors import CORSMiddleware
 
 from src.routers import items, properties, nearby, route, recommend, chat, news
 
 load_dotenv()
 
 app = FastAPI(title="HandAsset API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 # ── 라우터 등록 ────────────────────────────────────────────
