@@ -12,9 +12,35 @@ from src.routers import items, properties, nearby, route, recommend, chat, news,
 load_dotenv()
 
 
+def ensure_spatial_indexes():
+    """PostGIS 공간 인덱스 생성 (없을 때만)"""
+    from sqlalchemy import text
+    from src.db import engine
+
+    indexes = [
+        ("idx_properties_geog",        "properties",        "geog"),
+        ("idx_subway_stations_geog",   "subway_stations",   "geog"),
+        ("idx_bus_stops_geog",         "bus_stops",         "geog"),
+        ("idx_convenience_stores_geog","convenience_stores","geog"),
+        ("idx_facilities_geog",        "facilities",        "geog"),
+        ("idx_cctv_geog",              "cctv",              "geog"),
+    ]
+
+    with engine.connect() as conn:
+        for idx_name, table, col in indexes:
+            try:
+                conn.execute(text(
+                    f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table} USING GIST({col})"
+                ))
+                conn.commit()
+                print(f"[DB] 공간 인덱스 확인/생성: {idx_name}")
+            except Exception as e:
+                print(f"[DB] 인덱스 생성 건너뜀 ({idx_name}): {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # ── startup: ES 인덱스 + click_events 테이블 보장 ──
+    # ── startup: ES 인덱스 + click_events 테이블 + 공간 인덱스 보장 ──
     from src.es import init_index
     from src.routers.clicks import ensure_click_events_table
     try:
@@ -22,6 +48,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[ES] startup 초기화 건너뜀: {e}")
     ensure_click_events_table()
+    ensure_spatial_indexes()
     yield
 
 

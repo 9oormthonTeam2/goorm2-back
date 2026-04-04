@@ -35,7 +35,7 @@ SYSTEM_PROMPT = """너는 서울특별시 전문 20년차 부동산 중개업자
 • trade_type  = ["월세"] 또는 ["전세"]
 • min_deposit / max_deposit = 보증금 범위 (만원)
 • min_rent / max_rent       = 월세 범위 (만원, 전세일 때는 0)
-• limit = 10
+• limit = 100
 
 반환된 items 배열에서 id 값을 모두 추출해 목록을 만든다.
 items가 비어 있으면 "조건에 맞는 매물이 없습니다."라고만 출력하고 종료.
@@ -77,13 +77,13 @@ items가 비어 있으면 "조건에 맞는 매물이 없습니다."라고만 �
 (2위, 3위도 동일한 형식 반복)
 
 ──────────────────────────
-📋 후보 100개 선정 기준
+📋 후보 1000개 선정 기준
 ──────────────────────────
 • 검색 지역: [gu]
 • 거래 유형: [trade_type]
 • 가격 범위: 보증금 [min~max]만원 / 월세 [min~max]만원
 • 총 후보 수: [실제 반환된 items 수]개
-• 정렬 기준: search_properties 기본 정렬 (등록 ID 순) 상위 10개
+• 정렬 기준: search_properties 기본 정렬 (등록 ID 순) 상위 100개
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 【그 외 도구 사용 규칙】
@@ -126,7 +126,7 @@ TOOLS = [
                 "max_deposit": {"type": "integer", "description": "최대 보증금 (만원)"},
                 "min_rent": {"type": "integer", "description": "최소 월세 (만원)"},
                 "max_rent": {"type": "integer", "description": "최대 월세 (만원)"},
-                "limit": {"type": "integer", "description": "결과 수 (기본 5, 후보 수집 시 10)"},
+                "limit": {"type": "integer", "description": "결과 수 (기본 5, 후보 수집 시 100)"},
             },
         },
     },
@@ -160,7 +160,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "property_id": {"type": "integer", "description": "매물 ID"},
-                "radius": {"type": "integer", "description": "반경 미터 (기본 1000)"},
+                "radius": {"type": "integer", "description": "반경 미터 (기본 10000)"},
             },
             "required": ["property_id"],
         },
@@ -197,9 +197,9 @@ TOOLS = [
                 "max_deposit": {"type": "integer", "description": "최대 보증금 (만원, 기본 50000)"},
                 "min_rent": {"type": "integer", "description": "최소 월세 (만원, 기본 0)"},
                 "max_rent": {"type": "integer", "description": "최대 월세 (만원, 기본 500)"},
-                "w_transit": {"type": "number", "description": "교통 가중치 0~10 (기본 5)"},
-                "w_facility": {"type": "number", "description": "시설 가중치 0~10 (기본 5)"},
-                "w_safety": {"type": "number", "description": "안전 가중치 0~10 (기본 5)"},
+                "w_transit": {"type": "number", "description": "교통 가중치 0~100 (기본 5)"},
+                "w_facility": {"type": "number", "description": "시설 가중치 0~100 (기본 5)"},
+                "w_safety": {"type": "number", "description": "안전 가중치 0~100 (기본 5)"},
                 "limit": {"type": "integer", "description": "결과 수 (추천 시 3)"},
             },
         },
@@ -276,7 +276,7 @@ def _exec_tool(name: str, args: dict) -> dict:
     elif name == "get_nearby_transit":
         return get_nearby_transit(
             property_id=args["property_id"],
-            radius=args.get("radius", 1000),
+            radius=args.get("radius", 10000),
         )
 
     elif name == "calc_route":
