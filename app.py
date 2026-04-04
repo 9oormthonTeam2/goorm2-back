@@ -49,6 +49,15 @@ async def lifespan(app: FastAPI):
         print(f"[ES] startup 초기화 건너뜀: {e}")
     ensure_click_events_table()
     ensure_spatial_indexes()
+
+    # ── ES 매물 벡터 인덱싱 ──
+    try:
+        from src.collectors.index_properties import run as index_properties
+        print("[ES] 매물 벡터 인덱싱 시작...")
+        index_properties()
+    except Exception as e:
+        print(f"[ES] 매물 인덱싱 건너뜀: {e}")
+
     yield
 
 
