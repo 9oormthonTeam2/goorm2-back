@@ -9,16 +9,18 @@ router = APIRouter(prefix="/api", tags=["recommend"])
 
 # ── Request 모델 ──────────────────────────────────────────────
 class RecommendRequest(BaseModel):
-    min_deposit: int        = Field(0,     description="최소 보증금 (만원)")
-    max_deposit: int        = Field(50000, description="최대 보증금 (만원)")
-    min_rent:    int        = Field(0,     description="최소 월세 (만원)")
-    max_rent:    int        = Field(500,   description="최대 월세 (만원)")
-    w_transit:   float      = Field(5, ge=0, le=10, description="교통 가중치")
-    w_facility:  float      = Field(5, ge=0, le=10, description="시설 가중치")
-    w_safety:    float      = Field(5, ge=0, le=10, description="안전 가중치")
-    harmful_radius: int     = Field(300, ge=0, le=2000, description="유해시설 제외 반경(m)")
-    limit:       int        = Field(20, ge=1, le=100)
-    property_ids: list[int] = Field(default=[], description="점수를 매길 매물 ID 목록 (비어 있으면 전체 검색)")
+    gu:           list[str]  = Field(default=[], description="구 필터 (예: ['강남구'])")
+    trade_type:   list[str]  = Field(default=[], description="거래유형 필터 (예: ['월세'])")
+    min_deposit:  int        = Field(0,     description="최소 보증금 (만원)")
+    max_deposit:  int        = Field(99999, description="최대 보증금 (만원)")
+    min_rent:     int        = Field(0,     description="최소 월세 (만원)")
+    max_rent:     int        = Field(500,   description="최대 월세 (만원)")
+    w_transit:    float      = Field(5, ge=0, le=10, description="교통 가중치")
+    w_facility:   float      = Field(5, ge=0, le=10, description="시설 가중치")
+    w_safety:     float      = Field(5, ge=0, le=10, description="안전 가중치")
+    harmful_radius: int      = Field(300, ge=0, le=2000, description="유해시설 제외 반경(m)")
+    limit:        int        = Field(3, ge=1, le=100)
+    property_ids: list[int]  = Field(default=[], description="점수를 매길 매물 ID 목록 (비어 있으면 전체 검색)")
 
 
 # ── API 엔드포인트 ────────────────────────────────────────────
@@ -42,6 +44,8 @@ def recommend(req: RecommendRequest):
                 WHERE geog IS NOT NULL
                   AND deposit      BETWEEN :min_dep  AND :max_dep
                   AND monthly_rent BETWEEN :min_rent AND :max_rent
+                  AND (:gu_empty    OR address    ILIKE ANY(:gu_patterns))
+                  AND (:trade_empty OR trade_type  = ANY(:trade_type))
                   AND (:property_ids_empty OR id = ANY(:property_ids))
                   AND NOT EXISTS (
                       SELECT 1 FROM facilities f
@@ -157,6 +161,10 @@ def recommend(req: RecommendRequest):
             "limit": req.limit,
             "property_ids": req.property_ids or [],
             "property_ids_empty": len(req.property_ids) == 0,
+            "gu_patterns": [f"%{g}%" for g in req.gu] if req.gu else [],
+            "gu_empty": len(req.gu) == 0,
+            "trade_type": req.trade_type or [],
+            "trade_empty": len(req.trade_type) == 0,
         }).mappings().all()
 
     scored = [
