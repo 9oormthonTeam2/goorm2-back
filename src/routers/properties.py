@@ -25,7 +25,7 @@ def get_properties(
     exclude_harmful: bool                = Query(False, description="유해시설 OFF — 반경 내 유해시설 5개 이상 매물 제외"),
     harmful_radius:  int                 = Query(300, ge=0, le=2000, description="유해시설 제외 반경 (미터)"),
     page:            int                 = Query(1, ge=1),
-    limit:           int                 = Query(10000, ge=1),
+    limit:           int                 = Query(100, ge=1),
 ):
     conditions: list[str] = ["latitude IS NOT NULL"]
     params: dict = {}
