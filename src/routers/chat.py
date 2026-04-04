@@ -386,7 +386,8 @@ class ChatRequest(BaseModel):
 # ── 공통: tool-use 루프 (비스트리밍) ─────────────────────────
 def _run_tool_loop(messages: list, tool_results_for_cards: list) -> bool:
     """tool_use가 끝날 때까지 최대 4라운드 실행. 텍스트 응답이 나오면 True 반환."""
-    for _ in range(4):
+    for round_num in range(4):
+        print(f"[CHAT] ▶ Claude API 호출 (라운드 {round_num + 1})")
         response = client.messages.create(
             model=MODEL,
             max_tokens=2048,
@@ -394,11 +395,12 @@ def _run_tool_loop(messages: list, tool_results_for_cards: list) -> bool:
             tools=TOOLS,
             messages=messages,
         )
+        print(f"[CHAT] ◀ Claude 응답 수신 — stop_reason={response.stop_reason}")
 
         if response.stop_reason != "tool_use":
-            # 최종 텍스트가 이미 나온 경우 (tool 없이 바로 답한 경우)
             messages.append({"role": "assistant", "content": response.content})
-            return True  # 스트리밍 불필요, 이미 완료
+            print("[CHAT] ✅ 텍스트 응답 완료 (tool 없이 종료)")
+            return True
 
         messages.append({"role": "assistant", "content": response.content})
 
@@ -406,9 +408,12 @@ def _run_tool_loop(messages: list, tool_results_for_cards: list) -> bool:
         for block in response.content:
             if block.type != "tool_use":
                 continue
+            print(f"[CHAT] 🔧 도구 호출: {block.name}  args={json.dumps(block.input, ensure_ascii=False)}")
             try:
                 result = _exec_tool(block.name, block.input)
                 result_dict = _serialize(result)
+                item_count = len(result_dict.get("items", [])) if isinstance(result_dict, dict) else "?"
+                print(f"[CHAT] ✔ 도구 결과: {block.name}  items={item_count}")
                 tool_results_for_cards.append(result_dict)
                 tool_result_blocks.append({
                     "type": "tool_result",
@@ -416,6 +421,7 @@ def _run_tool_loop(messages: list, tool_results_for_cards: list) -> bool:
                     "content": json.dumps(result_dict, ensure_ascii=False, default=str),
                 })
             except Exception as e:
+                print(f"[CHAT] ✖ 도구 오류: {block.name}  error={e}")
                 tool_result_blocks.append({
                     "type": "tool_result",
                     "tool_use_id": block.id,
@@ -425,7 +431,8 @@ def _run_tool_loop(messages: list, tool_results_for_cards: list) -> bool:
 
         messages.append({"role": "user", "content": tool_result_blocks})
 
-    return False  # 4라운드 후 아직 tool_use 중 → 스트리밍으로 마무리
+    print("[CHAT] ⚠ 4라운드 소진 → 스트리밍으로 마무리")
+    return False
 
 
 # ── SSE 헬퍼 ──────────────────────────────────────────────────
@@ -438,21 +445,25 @@ def _sse(event_type: str, data: dict) -> str:
 def chat_stream(req: ChatRequest):
     def generate():
         session_id = req.session_id or str(uuid.uuid4())
+        print(f"\n[CHAT] ═══ 요청 시작 session={session_id} ═══")
+        print(f"[CHAT] 사용자 메시지: {req.message}")
 
         history = _load_session(session_id)
         history = history[-20:]
+        print(f"[CHAT] 세션 히스토리 로드: {len(history)}턴")
         history.append({"role": "user", "content": req.message})
         messages = [{"role": m["role"], "content": m["content"]} for m in history]
 
         tool_results_for_cards: list[dict] = []
 
         # 1) tool-use 루프 (blocking — DB 조회라 빠름)
+        print("[CHAT] --- tool-use 루프 시작 ---")
         already_done = _run_tool_loop(messages, tool_results_for_cards)
 
         reply = ""
 
         if already_done:
-            # tool 없이 바로 텍스트를 반환한 경우 — messages[-1]이 assistant 응답
+            print("[CHAT] --- 텍스트 즉시 반환 (스트리밍 없음) ---")
             last = messages[-1]["content"]
             for block in (last if isinstance(last, list) else [last]):
                 text_val = block.text if hasattr(block, "text") else (block.get("text") if isinstance(block, dict) else "")
@@ -461,6 +472,7 @@ def chat_stream(req: ChatRequest):
                     yield _sse("text", {"content": text_val})
         else:
             # 2) 최종 텍스트를 스트리밍
+            print("[CHAT] --- 최종 텍스트 스트리밍 시작 ---")
             with client.messages.stream(
                 model=MODEL,
                 max_tokens=2048,
@@ -471,17 +483,21 @@ def chat_stream(req: ChatRequest):
                 for chunk in stream.text_stream:
                     reply += chunk
                     yield _sse("text", {"content": chunk})
+            print(f"[CHAT] --- 스트리밍 완료 (총 {len(reply)}자) ---")
 
         # 3) 히스토리 저장
         history.append({"role": "assistant", "content": reply})
         _save_session(session_id, history)
+        print("[CHAT] 히스토리 저장 완료")
 
         # 4) 매물 카드 전송
         cards = _extract_property_cards(tool_results_for_cards)
+        print(f"[CHAT] 매물 카드 추출: {len(cards)}개")
         yield _sse("cards", {"items": cards})
 
         # 5) 완료 신호
         yield _sse("done", {"session_id": session_id})
+        print(f"[CHAT] ═══ 요청 완료 session={session_id} ═══\n")
 
     return StreamingResponse(
         generate(),
