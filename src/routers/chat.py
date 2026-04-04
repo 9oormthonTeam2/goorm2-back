@@ -256,6 +256,8 @@ def _exec_tool(name: str, args: dict) -> dict:
             max_deposit=args.get("max_deposit"),
             min_rent=args.get("min_rent"),
             max_rent=args.get("max_rent"),
+            exclude_harmful=False,
+            harmful_radius=300,
             page=1,
             limit=args.get("limit", 5),
         )
