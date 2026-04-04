@@ -6,9 +6,6 @@
 from collections import Counter
 from itertools import combinations
 
-import os
-
-import anthropic
 import numpy as np
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -17,8 +14,6 @@ from sqlalchemy import text
 from src.db import engine
 from src.es import es, PROPERTIES_INDEX, ES_AVAILABLE
 from src.models.responses import SimilarRecommendItem, SimilarRecommendResponse
-
-_claude = anthropic.Anthropic(api_key=os.getenv("CLAUDE_API_KEY"))
 
 router = APIRouter(prefix="/api", tags=["clicks"])
 
@@ -86,73 +81,92 @@ def _analyze_preferences(docs: dict, property_ids: list) -> dict:
     )
     preferred_station = station_counter.most_common(1)[0][0] if station_counter else None
 
+    # 보증금/월세 범위 — 값들이 유사할 때만 (max ≤ min * 2) 범위 표시
+    def _price_range(vals):
+        if not vals:
+            return None
+        lo, hi = min(vals), max(vals)
+        if lo <= 0 or hi > lo * 2:   # 편차가 2배 이상이면 패턴 없음
+            return None
+        return (lo, hi)
+
+    deposit_vals  = [c["deposit"]       for c in clicked if c.get("deposit")       is not None]
+    rent_vals     = [c["monthly_rent"]  for c in clicked if c.get("monthly_rent")  is not None]
+
+    deposit_range = _price_range(deposit_vals)
+    rent_range    = _price_range(rent_vals)
+
     return {
-        "preferred_station": preferred_station,
+        "preferred_station":  preferred_station,
         "avg_score_facility": avg("score_facility"),   # 편의점 접근성
         "avg_score_safety":   avg("score_safety"),     # 안전 점수
         "avg_score_harmful":  avg("score_harmful"),    # 유해시설 없는 정도
         "avg_building_age":   avg("building_age"),     # 건물 연식 (낮을수록 신축)
         "avg_deposit":        avg("deposit"),
         "avg_monthly_rent":   avg("monthly_rent"),
+        "deposit_range":      deposit_range,
+        "rent_range":         rent_range,
         "property_types":     list({c["property_type"] for c in clicked if c.get("property_type")}),
     }
 
 
-# ── LLM 한 줄 코멘트 생성 ──────────────────────────────────────
+# ── 금액 범위 → 표시 문자열 ────────────────────────────────────
+def _format_price_range(lo: int, hi: int, unit: str) -> str:
+    """만원 단위 정수를 '500만원대' 또는 '500~1,000만원대' 형식으로 변환"""
+    def _label(v: int) -> str:
+        if v >= 10000:
+            return f"{v // 10000}억"
+        return f"{round(v / 500) * 500:,}만원"
+
+    if lo == hi:
+        return f"{unit} {_label(lo)}대"
+    return f"{unit} {_label(lo)}~{_label(hi)}대"
+
+
+# ── 한 줄 코멘트 생성 (정형화된 포맷) ────────────────────────
 def _generate_comment(prefs: dict, items: list) -> str:
-    try:
-        signals = []
+    """
+    포맷: '최근 사용자님이 관심있게 보시는 [보증금/월세 범위,] {1순위 특성} 매물 찾아왔어요!'
+    - 보증금/월세 패턴이 있으면 앞에 붙임
+    - 위치/환경 특성은 1순위 하나만 표시
+    """
+    # 보증금/월세 prefix
+    price_parts = []
+    deposit_range = prefs.get("deposit_range")
+    if deposit_range:
+        lo, hi = deposit_range
+        price_parts.append(_format_price_range(lo, hi, "보증금"))
 
-        station = prefs.get("preferred_station")
-        if station:
-            signals.append(f"지하철 '{station}' 근처 매물을 자주 봤음")
+    rent_range = prefs.get("rent_range")
+    if rent_range:
+        lo, hi = rent_range
+        price_parts.append(_format_price_range(lo, hi, "월세"))
 
-        fac = prefs.get("avg_score_facility")
-        if fac is not None and fac >= 65:
-            signals.append("편의점이 가까운 매물을 선호하는 경향")
+    # 위치/환경 특성 1순위
+    top_feature = None
 
-        safety = prefs.get("avg_score_safety")
-        if safety is not None and safety >= 65:
-            signals.append("안전 점수가 높은 동네 매물을 선호하는 경향")
-
-        harmful = prefs.get("avg_score_harmful")
-        if harmful is not None and harmful >= 0.7:
-            signals.append("유해시설이 적은 조용한 동네를 선호하는 경향")
-
-        age = prefs.get("avg_building_age")
-        if age is not None and age <= 10:
-            signals.append("신축 건물을 선호하는 경향")
-
+    station = prefs.get("preferred_station")
+    if station:
+        top_feature = f"{station} 근처"
+    elif (prefs.get("avg_score_facility") or 0) >= 65:
+        top_feature = "편의점 근처"
+    elif (prefs.get("avg_score_safety") or 0) >= 65:
+        top_feature = "안전한 동네"
+    elif (prefs.get("avg_score_harmful") or 0) >= 0.7:
+        top_feature = "유해시설 없는 동네"
+    elif prefs.get("avg_building_age") is not None and prefs["avg_building_age"] <= 10:
+        top_feature = "신축 건물"
+    else:
         ptypes = prefs.get("property_types", [])
         if len(ptypes) == 1:
-            signals.append(f"{ptypes[0]} 유형만 클릭")
+            top_feature = ptypes[0]
 
-        if not signals:
-            signals.append("다양한 매물을 탐색 중")
+    parts = price_parts + ([top_feature] if top_feature else [])
 
-        prompt = (
-            "사용자의 최근 매물 클릭 패턴을 분석한 결과야:\n"
-            + "\n".join(f"- {s}" for s in signals)
-            + "\n\n"
-            "이 패턴을 바탕으로, 추천 섹션 상단에 표시할 친근한 한국어 한 줄 코멘트를 써줘. "
-            "가장 두드러지는 선호 한 가지를 자연스럽게 녹여서. "
-            "예시들:\n"
-            "- '요즘 편의점 가까운 매물에 관심이 많으시군요! 딱 맞는 곳 찾아왔어요 🏪'\n"
-            "- '요즘 관심있어 하시는 강남역 주변 매물 찾아왔어요 😊'\n"
-            "- '안전한 동네를 찾고 계시는군요! 치안 좋은 매물 골라왔어요 🔒'\n"
-            "- '신축 건물을 선호하시는 것 같아요, 깔끔한 매물 가져왔어요 ✨'\n"
-            "이모지 한 개 포함, 40자 이내, 따옴표 없이 문장만 출력."
-        )
+    if not parts:
+        return "최근 사용자님이 관심있게 보시는 다양한 조건의 매물 찾아왔어요!"
 
-        resp = _claude.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=100,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return resp.content[0].text.strip()
-    except Exception:
-        station = prefs.get("preferred_station", "")
-        return f"요즘 관심있어 하시는 {station} 주변 매물 찾아왔어요 😊"
+    return f"최근 사용자님이 관심있게 보시는 {', '.join(parts)} 매물 찾아왔어요!"
 
 
 # ── POST /api/clicks ─────────────────────────────────────────
@@ -232,7 +246,9 @@ def get_recommendations(session_id: str, limit: int = 10):
     prefs = _analyze_preferences(docs, property_ids)
     preferred_station = prefs.get("preferred_station")
 
-    # 5. ES script_score 쿼리 (preferred_station 필터 + 코사인 유사도 정렬)
+    # 5. ES script_score 쿼리
+    #    - must_not: 사용자가 한 번이라도 클릭(조회)한 매물은 추천에서 완전 제외
+    #    - filter:   preferred_station이 있으면 해당 역 근처로만 한정
     bool_query: dict = {
         "must_not": [{"terms": {"property_id": property_ids}}],
     }

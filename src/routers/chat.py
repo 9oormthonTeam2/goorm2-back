@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api", tags=["chat"])
 
 # ── Claude 클라이언트 ─────────────────────────────────────────
 client = anthropic.Anthropic(api_key=os.getenv("CLAUDE_API_KEY"))
-MODEL = "claude-sonnet-4-6"
+MODEL = "claude-sonnet-4-5"
 
 # ── 시스템 프롬프트 ───────────────────────────────────────────
 SYSTEM_PROMPT = """너는 HandAsset의 부동산 AI 어시스턴트 '홈즈'야.
