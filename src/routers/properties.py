@@ -152,6 +152,50 @@ def get_property(property_id: int):
               )
         """), {'addr': prop['address']}).mappings().first()
 
+        # 최근 3개 실거래 내역
+        tx_rows = conn.execute(text("""
+            SELECT
+                deal_year, deal_month,
+                ROUND(deposit::numeric, 0)      AS deposit,
+                ROUND(monthly_rent::numeric, 0) AS monthly_rent
+            FROM lease_transactions
+            WHERE address = :addr
+            ORDER BY deal_year DESC, deal_month DESC, id DESC
+            LIMIT 3
+        """), {'addr': prop['address']}).mappings().all()
+
+        # 전월세 전환율: (월세 × 12) / (전세 평균보증금 - 월세 평균보증금) × 100
+        rate_row = conn.execute(text("""
+            SELECT
+                AVG(CASE WHEN monthly_rent = 0 THEN deposit END) AS avg_jeonse,
+                AVG(CASE WHEN monthly_rent > 0 THEN monthly_rent END) AS avg_rent,
+                AVG(CASE WHEN monthly_rent > 0 THEN deposit END) AS avg_wolse_deposit
+            FROM lease_transactions
+            WHERE address = :addr
+        """), {'addr': prop['address']}).mappings().first()
+
     prop['recent_summary'] = dict(summary) if summary and summary['total_count'] else None
+
+    # 최근 실거래 3건 포맷팅
+    recent_transactions = []
+    for tx in tx_rows:
+        trade = "전세" if (tx['monthly_rent'] or 0) == 0 else "월세"
+        recent_transactions.append({
+            'year_month': f"{tx['deal_year']}년 {tx['deal_month']}월",
+            'deposit': int(tx['deposit']) if tx['deposit'] is not None else None,
+            'monthly_rent': int(tx['monthly_rent']) if tx['monthly_rent'] is not None else None,
+            'trade_type': trade,
+        })
+    prop['recent_transactions'] = recent_transactions
+
+    # 전월세 전환율 계산
+    prop['jeonse_conversion_rate'] = None
+    if rate_row:
+        avg_jeonse = rate_row['avg_jeonse']
+        avg_rent = rate_row['avg_rent']
+        avg_wolse_dep = rate_row['avg_wolse_deposit'] or 0
+        if avg_jeonse and avg_rent and (avg_jeonse - avg_wolse_dep) > 0:
+            rate = (avg_rent * 12) / (avg_jeonse - avg_wolse_dep) * 100
+            prop['jeonse_conversion_rate'] = round(rate, 2)
 
     return prop

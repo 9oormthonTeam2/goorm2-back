@@ -36,6 +36,13 @@ class RecentSummary(BaseModel):
     latest_deal_ym: Optional[int] = None
 
 
+class RecentTransaction(BaseModel):
+    year_month: str          # "2024년 11월"
+    deposit: Optional[int] = None
+    monthly_rent: Optional[int] = None
+    trade_type: str          # "전세" | "월세"
+
+
 class PropertyDetail(PropertyItem):
     source_id: Optional[str] = None
     danji_id: Optional[int] = None
@@ -43,6 +50,8 @@ class PropertyDetail(PropertyItem):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     recent_summary: Optional[RecentSummary] = None
+    recent_transactions: list[RecentTransaction] = []
+    jeonse_conversion_rate: Optional[float] = None   # 전월세 전환율 (%)
 
 
 # ── 주변 시설 ────────────────────────────────────────────────
