@@ -100,7 +100,8 @@ def recommend(req: RecommendRequest):
                 FROM fp
                 LEFT JOIN cctv cc ON ST_DWithin(fp.geog, cc.geog, 1000)
                 GROUP BY fp.id
-            )
+            ),
+        scored AS (
             SELECT
                 fp.id, fp.title, fp.address, fp.deposit, fp.monthly_rent,
                 fp.trade_type, fp.exclusive_area, fp.floor, fp.build_year,
@@ -151,8 +152,16 @@ def recommend(req: RecommendRequest):
             LEFT JOIN conv_agg ca ON fp.id = ca.id
             LEFT JOIN pol_agg  pa ON fp.id = pa.id
             LEFT JOIN cctv_agg cv ON fp.id = cv.id
-            ORDER BY total_score DESC
-            LIMIT :limit
+        ),
+        -- 6) 같은 주소(건물)에서 최고점 1개만 남기기
+        deduped AS (
+            SELECT DISTINCT ON (address) *
+            FROM scored
+            ORDER BY address, total_score DESC
+        )
+        SELECT * FROM deduped
+        ORDER BY total_score DESC
+        LIMIT :limit
         """), {
             "wt": wt, "wf": wf, "ws": ws,
             "min_dep": req.min_deposit, "max_dep": req.max_deposit,
