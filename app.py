@@ -24,14 +24,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HandAsset API", version="1.0.0", lifespan=lifespan)
 
-origins = [
-    "http://localhost:3000",
-    # "https://handasset.vercel.app" : 추후 추가
-]
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
