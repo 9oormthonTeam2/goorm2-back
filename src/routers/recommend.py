@@ -57,7 +57,7 @@ def recommend(req: RecommendRequest):
             -- 1) 지하철: 반경 1km 내 COUNT + 최근접 거리 (인덱스 한 번만 탐색)
             sub_agg AS (
                 SELECT fp.id,
-                       COUNT(s.id)                       AS cnt,
+                       COUNT(*)                           AS cnt,
                        MIN(ST_Distance(fp.geog, s.geog)) AS nearest
                 FROM fp
                 LEFT JOIN subway_stations s ON ST_DWithin(fp.geog, s.geog, 1000)
@@ -66,7 +66,7 @@ def recommend(req: RecommendRequest):
             -- 2) 버스정류장: 반경 1km
             bus_agg AS (
                 SELECT fp.id,
-                       COUNT(b.id)                       AS cnt,
+                       COUNT(*)                           AS cnt,
                        MIN(ST_Distance(fp.geog, b.geog)) AS nearest
                 FROM fp
                 LEFT JOIN bus_stops b ON ST_DWithin(fp.geog, b.geog, 1000)
@@ -75,7 +75,7 @@ def recommend(req: RecommendRequest):
             -- 3) 편의점: 반경 500m
             conv_agg AS (
                 SELECT fp.id,
-                       COUNT(c.id)                       AS cnt,
+                       COUNT(*)                           AS cnt,
                        MIN(ST_Distance(fp.geog, c.geog)) AS nearest
                 FROM fp
                 LEFT JOIN convenience_stores c ON ST_DWithin(fp.geog, c.geog, 500)
@@ -84,7 +84,7 @@ def recommend(req: RecommendRequest):
             -- 4) 파출소(안전시설): 반경 1km
             pol_agg AS (
                 SELECT fp.id,
-                       COUNT(f.id)                       AS cnt,
+                       COUNT(*)                           AS cnt,
                        MIN(ST_Distance(fp.geog, f.geog)) AS nearest
                 FROM fp
                 LEFT JOIN facilities f ON ST_DWithin(fp.geog, f.geog, 1000)
@@ -95,7 +95,7 @@ def recommend(req: RecommendRequest):
             -- 5) CCTV: 반경 1km
             cctv_agg AS (
                 SELECT fp.id,
-                       COUNT(cc.id)                       AS cnt,
+                       COUNT(*)                            AS cnt,
                        MIN(ST_Distance(fp.geog, cc.geog)) AS nearest
                 FROM fp
                 LEFT JOIN cctv cc ON ST_DWithin(fp.geog, cc.geog, 1000)
