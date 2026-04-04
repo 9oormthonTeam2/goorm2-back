@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api", tags=["chat"])
 
 # ── Claude 클라이언트 ─────────────────────────────────────────
 client = anthropic.Anthropic(api_key=os.getenv("CLAUDE_API_KEY"))
-MODEL = "claude-sonnet-4-5"
+MODEL = "claude-sonnet-4-6"
 
 # ── 시스템 프롬프트 ───────────────────────────────────────────
 SYSTEM_PROMPT = """너는 서울특별시 전문 20년차 부동산 중개업자야.
@@ -31,8 +31,8 @@ SYSTEM_PROMPT = """너는 서울특별시 전문 20년차 부동산 중개업자
 ─────────────────────────────────────────
 [1단계] 후보 수집 — search_properties 호출
 ─────────────────────────────────────────
-• gu       = 사용자가 말한 구 이름 (예: ["강남구"])
-• trade_type = ["월세"] 또는 ["전세"]
+• gu          = 사용자가 말한 구 이름 (예: ["강남구"])
+• trade_type  = ["월세"] 또는 ["전세"]
 • min_deposit / max_deposit = 보증금 범위 (만원)
 • min_rent / max_rent       = 월세 범위 (만원, 전세일 때는 0)
 • limit = 100
@@ -402,7 +402,7 @@ def chat(req: ChatRequest):
     for _ in range(5):
         response = client.messages.create(
             model=MODEL,
-            max_tokens=1024,
+            max_tokens=2048,
             system=SYSTEM_PROMPT,
             tools=TOOLS,
             messages=messages,
