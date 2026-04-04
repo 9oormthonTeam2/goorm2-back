@@ -26,6 +26,9 @@ SYSTEM_PROMPT = """너는 HandAsset의 부동산 AI 어시스턴트 '홈즈'야.
 - 가격 조건 포함 검색: recommend (보증금/월세 범위 + 교통/시설/안전 가중치)
   예) "월세 50 이하" → recommend의 max_rent=50 사용
   예) "교통 좋은 곳" → recommend의 w_transit=10 사용
+- 클릭 기반 맞춤 추천: get_similar_properties(session_id)
+  예) "나한테 맞는 매물 추천해줘", "내 취향에 맞는 곳", "비슷한 매물 더 보여줘"
+  → 반드시 session_id를 함께 전달해야 함
 - 매물 상세/주변 정보: get_property_detail, get_nearby_stores, get_nearby_transit
 - 경로 계산: calc_route
 - 뉴스: search_news
@@ -133,6 +136,22 @@ TOOLS = types.Tool(function_declarations=[
             },
         ),
     ),
+    types.FunctionDeclaration(
+        name="get_similar_properties",
+        description=(
+            "사용자가 클릭한 매물들과 유사한 매물을 추천합니다. "
+            "'나한테 맞는 매물 추천해줘', '비슷한 매물 더 보여줘' 같은 요청에 사용. "
+            "클릭 이력이 부족하거나 선호 패턴이 불명확하면 빈 결과가 반환됩니다."
+        ),
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "session_id": types.Schema(type="STRING", description="사용자 세션 ID"),
+                "limit": types.Schema(type="INTEGER", description="추천 매물 수 (기본 5)"),
+            },
+            required=["session_id"],
+        ),
+    ),
 ])
 
 
@@ -194,6 +213,13 @@ def _exec_tool(name: str, args: dict) -> dict:
             display=5,
         )
 
+    elif name == "get_similar_properties":
+        from src.routers.clicks import get_recommendations
+        return get_recommendations(
+            session_id=args["session_id"],
+            limit=args.get("limit", 5),
+        )
+
     return {"error": f"알 수 없는 도구: {name}"}
 
 
@@ -247,9 +273,11 @@ def _extract_property_cards(tool_results: list[dict]) -> list[dict]:
     for result in tool_results:
         items = result.get("items", [])
         for item in items[:3]:
-            if "id" in item and ("deposit" in item or "monthly_rent" in item):
+            # 일반 매물 검색 결과 (id 키)
+            pid = item.get("id") or item.get("property_id")
+            if pid and ("deposit" in item or "monthly_rent" in item):
                 cards.append({
-                    "id": item["id"],
+                    "id": pid,
                     "title": item.get("title"),
                     "address": item.get("address"),
                     "deposit": item.get("deposit"),

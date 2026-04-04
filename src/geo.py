@@ -1,13 +1,14 @@
-import requests
-import pandas as pd
-from sqlalchemy import create_engine, text
-import time
 import os
+import time
+
+import pandas as pd
+import requests
 from dotenv import load_dotenv
+from sqlalchemy import text
 
 load_dotenv()
 
-engine = create_engine(os.getenv('DATABASE_URL'))
+from src.db import engine
 
 # 네이버 API 키
 CLIENT_ID     = os.getenv('NAVER_CLIENT_ID')
@@ -39,7 +40,7 @@ if __name__ == '__main__':
         df = pd.read_sql("""
             SELECT DISTINCT ON (address)
                 address
-            FROM properties
+            FROM facilities
             WHERE latitude IS NULL
               AND address IS NOT NULL
             ORDER BY address
@@ -55,7 +56,7 @@ if __name__ == '__main__':
             # 같은 주소의 모든 행에 일괄 업데이트
             with engine.connect() as conn:
                 conn.execute(text("""
-                    UPDATE properties
+                    UPDATE facilities
                     SET latitude = :lat, longitude = :lng,
                         geog = ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography
                     WHERE address = :addr

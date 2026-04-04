@@ -1,16 +1,28 @@
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
+
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.routers import items, properties, nearby, route, recommend, chat, news
+from src.routers import items, properties, nearby, route, recommend, chat, news, clicks
 
 load_dotenv()
 
-app = FastAPI(title="HandAsset API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ── startup: ES 인덱스 + click_events 테이블 보장 ──
+    from src.es import init_index
+    from src.routers.clicks import ensure_click_events_table
+    init_index()
+    ensure_click_events_table()
+    yield
+
+
+app = FastAPI(title="HandAsset API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -19,7 +31,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 # ── 라우터 등록 ────────────────────────────────────────────
 app.include_router(items.router)
@@ -29,6 +40,7 @@ app.include_router(route.router)
 app.include_router(recommend.router)
 app.include_router(chat.router)
 app.include_router(news.router)
+app.include_router(clicks.router)
 
 
 # ── 프론트엔드 ─────────────────────────────────────────────

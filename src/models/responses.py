@@ -171,6 +171,32 @@ class RecommendResponse(BaseModel):
     items: list[RecommendItem]
 
 
+# ── 클릭 기반 추천 ──────────────────────────────────────────
+
+class SimilarRecommendItem(BaseModel):
+    property_id:      int
+    title:            Optional[str]   = None
+    address:          Optional[str]   = None
+    deposit:          Optional[int]   = None
+    monthly_rent:     Optional[int]   = None
+    trade_type:       Optional[str]   = None
+    exclusive_area:   Optional[float] = None
+    floor:            Optional[int]   = None
+    latitude:         Optional[float] = None
+    longitude:        Optional[float] = None
+    url:              Optional[str]   = None
+    nearest_station:  Optional[str]   = None
+    similarity_score: float
+
+
+class SimilarRecommendResponse(BaseModel):
+    status:             str                        # ok | need_more_clicks | low_similarity
+    preferred_station:  Optional[str]   = None
+    avg_similarity:     Optional[float] = None
+    comment:            Optional[str]   = None     # LLM 생성 한 줄 코멘트
+    items:              list[SimilarRecommendItem]
+
+
 # ── 챗봇 ───────────────────────────────────────────────────
 
 class ChatPropertyCard(BaseModel):

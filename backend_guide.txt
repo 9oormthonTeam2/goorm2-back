@@ -33,14 +33,16 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
 │
 ├── src/
 │   ├── db.py                     # DB 연결 설정 (SQLAlchemy)
+│   ├── es.py                     # Elasticsearch 클라이언트 + 인덱스 매핑
 │   ├── geo.py                    # 지오코딩 스크립트 (주소 → 위경도 변환)
-│   ├── zig_crawl.py              # 직방 API 크롤러 (나중에 API키 생기면 그걸로 변경)
+│   ├── zig_crawl.py              # 직방 API 크롤러
 │   │
 │   ├── routers/                  # API 엔드포인트 모음
 │   │   ├── properties.py         # 매물 목록/상세 API
 │   │   ├── nearby.py             # 주변 시설 API
 │   │   ├── route.py              # 도보 경로 API (TMAP)
-│   │   ├── recommend.py          # 자취방 추천 API
+│   │   ├── recommend.py          # 조건 기반 자취방 추천 API
+│   │   ├── clicks.py             # 클릭 이벤트 수집 + 유사도 기반 추천 API (ES)
 │   │   ├── news.py               # 뉴스 API (네이버)
 │   │   ├── chat.py               # AI 챗봇 API (Gemini)
 │   │   └── items.py              # 직방 실시간 호가 조회
@@ -49,7 +51,8 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
 │   │   └── responses.py          # Pydantic 응답 모델 정의
 │   │
 │   └── collectors/
-│       └── load_bus_stops.py     #CSV → DB 적재 스크립트
+│       ├── load_bus_stops.py     # CSV → DB 적재 스크립트
+│       └── index_properties.py   # DB → Elasticsearch 벡터 인덱싱
 
 
 ----------------------------------------------------------------------
@@ -98,6 +101,11 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
   mng_no(PK), latitude, longitude,
   instl_prps_se_nm(설치목적), opn_atmy_grp_cd
   → 5,479건
+
+[ click_events ]  —  매물 클릭 이벤트 (클릭 기반 추천용)
+  id(SERIAL PK), session_id(TEXT), property_id(FK→properties),
+  clicked_at(TIMESTAMPTZ, 기본 NOW())
+  → 인덱스: (session_id, clicked_at DESC)
 
 [ chat_sessions ]  —  AI 챗봇 대화 세션
   id(UUID, PK), messages(JSON 배열), created_at, updated_at
@@ -200,6 +208,27 @@ API 문서: http://localhost:8000/docs  (Swagger UI 자동 생성)
     응답: items[], count
 
 
+■ 클릭 기반 매물 추천 (clicks.py)
+
+  POST /api/clicks
+    매물 클릭 이벤트 저장. 프론트에서 매물 상세 조회 시 호출.
+    요청: { session_id, property_id }
+
+  GET /api/recommendations?session_id=xxx&limit=10
+    클릭 이력 기반 유사 매물 추천 (Elasticsearch 벡터 유사도).
+    처리 과정:
+      1. 해당 세션의 클릭 이력 조회
+      2. ES에서 클릭한 매물들의 9차원 벡터 조회
+      3. 매물 간 평균 코사인 유사도 계산
+         - 클릭 2개 미만: status="need_more_clicks"
+         - 유사도 < 0.7: status="low_similarity"
+      4. 임계값 충족 시:
+         - 시간 가중 평균 → 사용자 프로필 벡터
+         - 클릭 매물의 nearest_station 빈도 → preferred_station
+      5. ES script_score: station 필터 + 코사인 유사도 정렬
+    응답: status, preferred_station, avg_similarity, items[]
+
+
 ■ AI 챗봇 — 홈즈 (chat.py)
 
   POST /api/chat
@@ -245,6 +274,7 @@ PUBLIC_DATA_SERVICE_KEY 국토교통부 공공데이터 API (실거래가 수집
 TMAP_REST_API_KEY       TMAP 도보 경로 API
 GEMINI_API_KEY          Gemini AI API (챗봇)
 HARMFUL_API_KEY         safemap 유해시설 API (승인 대기 중)
+ES_URL                  Elasticsearch 접속 URL (기본 http://localhost:9200)
 
 
 ----------------------------------------------------------------------

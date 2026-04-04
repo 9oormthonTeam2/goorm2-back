@@ -1,6 +1,8 @@
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import text
-from typing import Optional
+
 from src.db import engine
 from src.models.responses import PropertiesResponse, PropertyDetail
 
@@ -12,14 +14,20 @@ router = APIRouter(prefix="/api", tags=["properties"])
 # ══════════════════════════════════════════════════════════
 @router.get('/properties', response_model=PropertiesResponse)
 def get_properties(
-    q:       Optional[str]       = Query(None, description="단지명·주소 검색"),
-    region:  Optional[list[str]] = Query(None, description="서울, 경기, 인천"),
-    type:    Optional[list[str]] = Query(None, description="아파트, 오피스텔, 연립다세대, 단독다가구"),
-
-    page:    int                  = Query(1, ge=1),
-    limit:   int                  = Query(20, ge=1, le=100),
+    q:               Optional[str]       = Query(None, description="단지명·주소 검색"),
+    gu:              Optional[list[str]] = Query(None, description="강남구, 서초구, 송파구"),
+    property_type:   Optional[list[str]] = Query(None, description="아파트, 오피스텔, 연립다세대, 단독다가구"),
+    trade_type:      Optional[list[str]] = Query(None, description="월세, 전세"),
+    min_deposit:     Optional[int]       = Query(None, ge=0, description="최소 보증금 (만원)"),
+    max_deposit:     Optional[int]       = Query(None, ge=0, description="최대 보증금 (만원)"),
+    min_rent:        Optional[int]       = Query(None, ge=0, description="최소 월세 (만원)"),
+    max_rent:        Optional[int]       = Query(None, ge=0, description="최대 월세 (만원)"),
+    exclude_harmful: bool                = Query(False, description="유해시설 OFF — 반경 내 유해시설 5개 이상 매물 제외"),
+    harmful_radius:  int                 = Query(300, ge=0, le=2000, description="유해시설 제외 반경 (미터)"),
+    page:            int                 = Query(1, ge=1),
+    limit:           int                 = Query(20, ge=1, le=100),
 ):
-    conditions = ["latitude IS NOT NULL"]
+    conditions: list[str] = ["latitude IS NOT NULL"]
     params: dict = {}
 
     # 검색어
@@ -27,39 +35,78 @@ def get_properties(
         conditions.append("(title ILIKE :q OR address ILIKE :q)")
         params['q'] = f'%{q}%'
 
-    # 지역 필터
-    if region:
-        conditions.append("region = ANY(:region)")
-        params['region'] = region
+    # 구 필터 — 파라미터화로 SQL 인젝션 방지
+    if gu:
+        gu_clauses = []
+        for i, g in enumerate(gu):
+            key = f'gu_{i}'
+            gu_clauses.append(f"address ILIKE :{key}")
+            params[key] = f'%{g}%'
+        conditions.append(f"({' OR '.join(gu_clauses)})")
 
-    # 유형 필터
-    if type:
-        conditions.append("property_type = ANY(:ptype)")
-        params['ptype'] = type
+    # 매물 유형 필터
+    if property_type:
+        conditions.append("property_type = ANY(:property_type)")
+        params['property_type'] = property_type
+
+    # 거래유형 필터
+    if trade_type:
+        conditions.append("trade_type = ANY(:trade_type)")
+        params['trade_type'] = trade_type
+
+    # 보증금 범위
+    if min_deposit is not None:
+        conditions.append("deposit >= :min_deposit")
+        params['min_deposit'] = min_deposit
+    if max_deposit is not None:
+        conditions.append("deposit <= :max_deposit")
+        params['max_deposit'] = max_deposit
+
+    # 월세 범위
+    if min_rent is not None:
+        conditions.append("monthly_rent >= :min_rent")
+        params['min_rent'] = min_rent
+    if max_rent is not None:
+        conditions.append("monthly_rent <= :max_rent")
+        params['max_rent'] = max_rent
+
+    # 유해시설 OFF — 반경 내 유해시설 5개 이상 매물 제외
+    if exclude_harmful:
+        conditions.append("""
+            geog IS NOT NULL
+            AND (
+                SELECT COUNT(*) FROM facilities f
+                WHERE f.is_harmful = true
+                  AND f.geog IS NOT NULL
+                  AND ST_DWithin(properties.geog, f.geog, :harmful_radius)
+            ) < 5
+        """)
+        params['harmful_radius'] = harmful_radius
 
     where = " AND ".join(conditions)
-    offset = (page - 1) * limit
-    params['limit'] = limit
-    params['offset'] = offset
 
-    sql_data = text(f"""
-        SELECT
-            id, property_type, title, address,
-            exclusive_area, floor, build_year,
-            deposit, monthly_rent, trade_type,
-            latitude, longitude, region, url
-        FROM properties
-        WHERE {where}
-        ORDER BY id
-        LIMIT :limit OFFSET :offset
-    """)
-
-    sql_count = text(f"SELECT COUNT(*) FROM properties WHERE {where}")
+    # count_params: limit/offset 추가 전에 복사해야 total이 limit에 영향받지 않음
+    count_params = dict(params)
+    params['limit']  = limit
+    params['offset'] = (page - 1) * limit
 
     with engine.connect() as conn:
-        rows  = conn.execute(sql_data,  params).mappings().all()
-        total = conn.execute(sql_count, {k: v for k, v in params.items()
-                                         if k not in ('limit', 'offset')}).scalar()
+        rows = conn.execute(text(f"""
+            SELECT
+                id, property_type, title, address,
+                exclusive_area, floor, build_year,
+                deposit, monthly_rent, trade_type,
+                latitude, longitude, region, url
+            FROM properties
+            WHERE {where}
+            ORDER BY id
+            LIMIT :limit OFFSET :offset
+        """), params).mappings().all()
+
+        total = conn.execute(
+            text(f"SELECT COUNT(*) FROM properties WHERE {where}"),
+            count_params,
+        ).scalar() or 0
 
     return {
         'items': [dict(r) for r in rows],
@@ -75,24 +122,28 @@ def get_properties(
 @router.get('/properties/{property_id}', response_model=PropertyDetail)
 def get_property(property_id: int):
     with engine.connect() as conn:
-        row = conn.execute(
-            text("SELECT * FROM properties WHERE id = :id"),
-            {'id': property_id}
-        ).mappings().first()
+        row = conn.execute(text("""
+            SELECT
+                id, source_id, danji_id, property_type, title, address,
+                exclusive_area, floor, build_year, deposit, monthly_rent,
+                trade_type, latitude, longitude, region, url, price,
+                created_at, updated_at
+            FROM properties
+            WHERE id = :id
+        """), {'id': property_id}).mappings().first()
 
-    if not row:
-        raise HTTPException(status_code=404, detail='매물을 찾을 수 없습니다.')
+        if not row:
+            raise HTTPException(status_code=404, detail='매물을 찾을 수 없습니다.')
 
-    prop = dict(row)
+        prop = dict(row)
 
-    # 해당 건물의 거래 요약 (최근 12개월)
-    with engine.connect() as conn:
+        # 해당 건물의 거래 요약 (최근 12개월)
         summary = conn.execute(text("""
             SELECT
-                COUNT(*)                                    AS total_count,
-                ROUND(AVG(monthly_rent)::numeric, 0)        AS avg_monthly_rent,
-                ROUND(AVG(deposit)::numeric, 0)             AS avg_deposit,
-                MAX(deal_year * 100 + deal_month)           AS latest_deal_ym
+                COUNT(*)                             AS total_count,
+                ROUND(AVG(monthly_rent)::numeric, 0) AS avg_monthly_rent,
+                ROUND(AVG(deposit)::numeric, 0)      AS avg_deposit,
+                MAX(deal_year * 100 + deal_month)    AS latest_deal_ym
             FROM lease_transactions
             WHERE address = :addr
               AND (deal_year * 100 + deal_month) >= (
@@ -101,6 +152,6 @@ def get_property(property_id: int):
               )
         """), {'addr': prop['address']}).mappings().first()
 
-    prop['recent_summary'] = dict(summary) if summary else {}
+    prop['recent_summary'] = dict(summary) if summary and summary['total_count'] else None
 
     return prop
