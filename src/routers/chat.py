@@ -21,36 +21,33 @@ SYSTEM_PROMPT = """너는 서울특별시 전문 20년차 부동산 중개업자
 자취방, 전월세, 오피스텔 관련 질문에 친절하고 정확하게 답해.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-【핵심 규칙 — 매물 추천 2단계 프로세스】
+【핵심 규칙 — 매물 추천】
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-사용자가 지역 + 거래유형(월세/전세) + 가격 범위를 모두 제공했을 때 아래 순서를 반드시 따른다.
+사용자가 지역 + 거래유형(월세/전세) + 가격 범위를 모두 제공했을 때 recommend를 바로 호출한다.
 
 ▶ 3가지 중 하나라도 빠지면 도구를 호출하지 말고 다음 문장만 출력한다:
   "원하는 지역, 전월세 구분, 원하는 가격을 알려주세요."
 
 ─────────────────────────────────────────
-[1단계] 후보 수집 — search_properties 호출
+recommend 호출 방법
 ─────────────────────────────────────────
 • gu          = 사용자가 말한 구 이름 (예: ["강남구"])
 • trade_type  = ["월세"] 또는 ["전세"]
-• min_deposit / max_deposit = 보증금 범위 (만원)
+• min_deposit / max_deposit = 보증금 범위 (만원, "보증금 무관" → min=0, max=99999)
 • min_rent / max_rent       = 월세 범위 (만원, 전세일 때는 0)
-• limit = 100
-
-반환된 items 배열에서 id 값을 모두 추출해 목록을 만든다.
-items가 비어 있으면 "조건에 맞는 매물이 없습니다."라고만 출력하고 종료.
-
-─────────────────────────────────────────
-[2단계] 점수 비교 — recommend 호출
-─────────────────────────────────────────
-• property_ids = 1단계에서 추출한 id 목록 (전부 전달)
-• min_deposit / max_deposit / min_rent / max_rent = 1단계와 동일
 • 기본 가중치: w_transit=5, w_facility=5, w_safety=5
   └ 사용자가 강조한 조건이 있으면 해당 가중치를 10으로 올린다
-    예) "교통 편한 곳" → w_transit=10
-    예) "안전한 동네"  → w_safety=10
+    예) "교통 편한 곳" → w_transit=10 / 예) "안전한 동네" → w_safety=10
 • limit = 3
+
+▶ recommend 결과를 받은 후 절대 금지:
+  - get_property_detail 추가 호출 금지
+  - get_nearby_transit 추가 호출 금지
+  - get_nearby_stores 추가 호출 금지
+  recommend 결과에 있는 데이터만으로 즉시 출력한다.
+
+결과가 비어 있으면 "조건에 맞는 매물이 없습니다."라고만 출력하고 종료.
 
 ─────────────────────────────────────────
 【출력 형식 — 반드시 이 형식으로만 출력】
@@ -66,25 +63,13 @@ items가 비어 있으면 "조건에 맞는 매물이 없습니다."라고만 �
 🌟 종합 점수: [total_score]점
 
 📊 점수 상세
-  • 교통 [transit]점
-    → [1km 내 지하철역 수, 가장 가까운 역까지 거리, 버스정류장 수를 언급하며 이유 설명]
-  • 시설 [facility]점
-    → [500m 내 편의점 수, 가장 가까운 편의점까지 거리를 언급하며 이유 설명]
-  • 안전 [safety]점
-    → [1km 내 파출소 수, CCTV 수를 언급하며 이유 설명]
+  • 교통 [scores.transit]점
+  • 시설 [scores.facility]점
+  • 안전 [scores.safety]점
 
-✅ 추천 한 줄 요약: [이 매물을 추천하는 가장 핵심적인 이유 1문장]
+✅ 추천 이유: [점수를 기반으로 한 줄 요약]
 
 (2위, 3위도 동일한 형식 반복)
-
-──────────────────────────
-📋 후보 100개 선정 기준
-──────────────────────────
-• 검색 지역: [gu]
-• 거래 유형: [trade_type]
-• 가격 범위: 보증금 [min~max]만원 / 월세 [min~max]만원
-• 총 후보 수: [실제 반환된 items 수]개
-• 정렬 기준: search_properties 기본 정렬 (등록 ID 순) 상위 100개
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 【그 외 도구 사용 규칙】
@@ -92,7 +77,7 @@ items가 비어 있으면 "조건에 맞는 매물이 없습니다."라고만 �
 - 단지명/주소 단순 검색: search_properties (limit 기본 5)
 - 클릭 기반 맞춤 추천: get_similar_properties(session_id)
   예) "나한테 맞는 매물", "비슷한 매물 더 보여줘"
-- 매물 상세/주변 정보: get_property_detail, get_nearby_stores, get_nearby_transit
+- 매물 상세/주변 정보: 사용자가 특정 매물을 지정해서 물어볼 때만 호출
 - 경로 계산: calc_route
 - 뉴스: search_news
 - 도구 결과가 없으면 즉시 중단하고 "매물이 없습니다."라고만 답한다.
@@ -182,26 +167,28 @@ TOOLS = [
     },
     {
         "name": "recommend",
-        "description": (
-            "매물 목록에 교통/시설/안전 점수를 매겨 상위 N개를 반환합니다. "
-            "2단계 추천 프로세스에서는 반드시 property_ids(1단계 결과 ID 목록)를 전달하세요."
-        ),
+        "description": "지역/거래유형/가격 조건으로 매물을 필터링하고 교통·시설·안전 점수로 상위 3개를 반환합니다.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "property_ids": {
+                "gu": {
                     "type": "array",
-                    "items": {"type": "integer"},
-                    "description": "점수를 매길 매물 ID 목록 (search_properties 결과의 id 값들)",
+                    "items": {"type": "string"},
+                    "description": "구 필터 (예: [\"강남구\"])",
+                },
+                "trade_type": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "거래유형 필터 (예: [\"월세\"] 또는 [\"전세\"])",
                 },
                 "min_deposit": {"type": "integer", "description": "최소 보증금 (만원, 기본 0)"},
-                "max_deposit": {"type": "integer", "description": "최대 보증금 (만원, 기본 50000)"},
+                "max_deposit": {"type": "integer", "description": "최대 보증금 (만원, 기본 99999)"},
                 "min_rent": {"type": "integer", "description": "최소 월세 (만원, 기본 0)"},
                 "max_rent": {"type": "integer", "description": "최대 월세 (만원, 기본 500)"},
-                "w_transit": {"type": "number", "description": "교통 가중치 0~100 (기본 5)"},
-                "w_facility": {"type": "number", "description": "시설 가중치 0~100 (기본 5)"},
-                "w_safety": {"type": "number", "description": "안전 가중치 0~100 (기본 5)"},
-                "limit": {"type": "integer", "description": "결과 수 (추천 시 3)"},
+                "w_transit": {"type": "number", "description": "교통 가중치 0~10 (기본 5)"},
+                "w_facility": {"type": "number", "description": "시설 가중치 0~10 (기본 5)"},
+                "w_safety": {"type": "number", "description": "안전 가중치 0~10 (기본 5)"},
+                "limit": {"type": "integer", "description": "결과 수 (기본 3)"},
             },
         },
     },
@@ -285,9 +272,11 @@ def _exec_tool(name: str, args: dict) -> dict:
 
     elif name == "recommend":
         req = RecommendRequest(
+            gu=args.get("gu", []),
+            trade_type=args.get("trade_type", []),
             property_ids=args.get("property_ids", []),
             min_deposit=args.get("min_deposit", 0),
-            max_deposit=args.get("max_deposit", 50000),
+            max_deposit=args.get("max_deposit", 99999),
             min_rent=args.get("min_rent", 0),
             max_rent=args.get("max_rent", 500),
             w_transit=args.get("w_transit", 5),
