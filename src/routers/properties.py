@@ -155,7 +155,7 @@ def get_property(property_id: int):
         # 최근 3개 실거래 내역 (중복 제거)
         tx_rows = conn.execute(text("""
             SELECT DISTINCT
-                deal_year, deal_month, deal_day,
+                deal_year, deal_month,
                 ROUND(deposit::numeric, 0)      AS deposit,
                 ROUND(monthly_rent::numeric, 0) AS monthly_rent
             FROM lease_transactions
