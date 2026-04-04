@@ -48,14 +48,22 @@ QUERY = text("""
         p.exclusive_area,
         p.floor,
         p.build_year,
-        p.score_facility,
-        p.score_safety,
         p.latitude,
         p.longitude,
         -- 가장 가까운 지하철역
         nearest.station_nm   AS nearest_station,
         nearest.station_lat  AS station_lat,
         nearest.station_lng  AS station_lng,
+        -- 시설 점수 (편의점, 반경 500m)
+        ROUND((
+            LEAST(100, fac.cnt * 20) * 0.5
+          + GREATEST(0, (500 - COALESCE(fac.nearest, 500)) / 5) * 0.5
+        )::numeric, 2) AS score_facility,
+        -- 안전 점수 (파출소 50% + CCTV 50%)
+        ROUND((
+            (LEAST(100, pol.cnt * 25) * 0.5 + GREATEST(0, (1000 - COALESCE(pol.nearest, 1000)) / 10) * 0.5) * 0.5
+          + (LEAST(100, cv.cnt  * 2)  * 0.5 + GREATEST(0, (1000 - COALESCE(cv.nearest,  1000)) / 10) * 0.5) * 0.5
+        )::numeric, 2) AS score_safety,
         -- 반경 500m 내 유해시설 수
         COALESCE(harmful.cnt, 0) AS harmful_cnt
     FROM properties p
@@ -68,6 +76,26 @@ QUERY = text("""
         LIMIT 1
     ) nearest ON true
     LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS cnt,
+               MIN(ST_Distance(p.geog, c.geog)) AS nearest
+        FROM convenience_stores c
+        WHERE ST_DWithin(p.geog, c.geog, 500)
+    ) fac ON true
+    LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS cnt,
+               MIN(ST_Distance(p.geog, f.geog)) AS nearest
+        FROM facilities f
+        WHERE f.is_harmful = false
+          AND f.geog IS NOT NULL
+          AND ST_DWithin(p.geog, f.geog, 1000)
+    ) pol ON true
+    LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS cnt,
+               MIN(ST_Distance(p.geog, cc.geog)) AS nearest
+        FROM cctv cc
+        WHERE ST_DWithin(p.geog, cc.geog, 1000)
+    ) cv ON true
+    LEFT JOIN LATERAL (
         SELECT COUNT(*) AS cnt
         FROM facilities f
         WHERE f.is_harmful = true
@@ -75,8 +103,6 @@ QUERY = text("""
           AND ST_DWithin(p.geog, f.geog, 500)
     ) harmful ON true
     WHERE p.geog IS NOT NULL
-      AND p.score_facility IS NOT NULL
-      AND p.score_safety   IS NOT NULL
 """)
 
 
