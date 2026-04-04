@@ -8,17 +8,17 @@ from itertools import combinations
 
 import os
 
+import anthropic
 import numpy as np
 from fastapi import APIRouter
-from google import genai
 from pydantic import BaseModel
 from sqlalchemy import text
 
 from src.db import engine
-from src.es import es, PROPERTIES_INDEX
+from src.es import es, PROPERTIES_INDEX, ES_AVAILABLE
 from src.models.responses import SimilarRecommendItem, SimilarRecommendResponse
 
-_gemini = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+_claude = anthropic.Anthropic(api_key=os.getenv("CLAUDE_API_KEY"))
 
 router = APIRouter(prefix="/api", tags=["clicks"])
 
@@ -144,11 +144,12 @@ def _generate_comment(prefs: dict, items: list) -> str:
             "이모지 한 개 포함, 40자 이내, 따옴표 없이 문장만 출력."
         )
 
-        resp = _gemini.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
+        resp = _claude.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=100,
+            messages=[{"role": "user", "content": prompt}],
         )
-        return resp.text.strip()
+        return resp.content[0].text.strip()
     except Exception:
         station = prefs.get("preferred_station", "")
         return f"요즘 관심있어 하시는 {station} 주변 매물 찾아왔어요 😊"
@@ -183,6 +184,9 @@ def get_recommendations(session_id: str, limit: int = 10):
 
     if len(rows) < 2:
         return SimilarRecommendResponse(status="need_more_clicks", items=[])
+
+    if not ES_AVAILABLE:
+        return SimilarRecommendResponse(status="es_unavailable", items=[])
 
     property_ids = [r["property_id"] for r in rows]
     clicked_ats  = [r["clicked_at"]  for r in rows]

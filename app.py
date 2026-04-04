@@ -17,7 +17,10 @@ async def lifespan(app: FastAPI):
     # ── startup: ES 인덱스 + click_events 테이블 보장 ──
     from src.es import init_index
     from src.routers.clicks import ensure_click_events_table
-    init_index()
+    try:
+        init_index()
+    except Exception as e:
+        print(f"[ES] startup 초기화 건너뜀: {e}")
     ensure_click_events_table()
     yield
 

@@ -190,7 +190,7 @@ class SimilarRecommendItem(BaseModel):
 
 
 class SimilarRecommendResponse(BaseModel):
-    status:             str                        # ok | need_more_clicks | low_similarity
+    status:             str                        # ok | need_more_clicks | low_similarity | es_unavailable
     preferred_station:  Optional[str]   = None
     avg_similarity:     Optional[float] = None
     comment:            Optional[str]   = None     # LLM 생성 한 줄 코멘트

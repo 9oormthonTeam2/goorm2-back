@@ -2,8 +2,7 @@ import os
 import json
 import uuid
 from typing import Optional
-from google import genai
-from google.genai import types
+import anthropic
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -12,9 +11,9 @@ from src.models.responses import ChatResponse
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
-# ── Gemini 클라이언트 ─────────────────────────────────────────
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-MODEL = "gemini-2.5-flash"
+# ── Claude 클라이언트 ─────────────────────────────────────────
+client = anthropic.Anthropic(api_key=os.getenv("CLAUDE_API_KEY"))
+MODEL = "claude-sonnet-4-6"
 
 # ── 시스템 프롬프트 ───────────────────────────────────────────
 SYSTEM_PROMPT = """너는 HandAsset의 부동산 AI 어시스턴트 '홈즈'야.
@@ -35,124 +34,126 @@ SYSTEM_PROMPT = """너는 HandAsset의 부동산 AI 어시스턴트 '홈즈'야.
 - 매물 검색 결과가 있으면 핵심 정보(이름, 주소, 보증금/월세)를 깔끔하게 정리해줘.
 - 답변은 한국어로 해."""
 
-# ── Tool 정의 (Gemini function calling) ───────────────────────
-TOOLS = types.Tool(function_declarations=[
-    types.FunctionDeclaration(
-        name="search_properties",
-        description="매물 목록을 검색합니다. 지역명, 단지명, 유형 등으로 검색 가능.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "q": types.Schema(type="STRING", description="검색어 (단지명, 주소 등)"),
-                "region": types.Schema(
-                    type="ARRAY", items=types.Schema(type="STRING"),
-                    description="지역 필터 (서울, 경기, 인천)",
-                ),
-                "type": types.Schema(
-                    type="ARRAY", items=types.Schema(type="STRING"),
-                    description="유형 필터 (아파트, 오피스텔, 연립다세대)",
-                ),
-                "limit": types.Schema(type="INTEGER", description="결과 수 (기본 5)"),
+# ── Tool 정의 (Claude tool use) ───────────────────────────────
+TOOLS = [
+    {
+        "name": "search_properties",
+        "description": "매물 목록을 검색합니다. 지역명, 단지명, 유형 등으로 검색 가능.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "description": "검색어 (단지명, 주소 등)"},
+                "region": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "지역 필터 (서울, 경기, 인천)",
+                },
+                "type": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "유형 필터 (아파트, 오피스텔, 연립다세대)",
+                },
+                "limit": {"type": "integer", "description": "결과 수 (기본 5)"},
             },
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="get_property_detail",
-        description="매물 ID로 상세 정보를 조회합니다.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "property_id": types.Schema(type="INTEGER", description="매물 ID"),
+        },
+    },
+    {
+        "name": "get_property_detail",
+        "description": "매물 ID로 상세 정보를 조회합니다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "property_id": {"type": "integer", "description": "매물 ID"},
             },
-            required=["property_id"],
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="get_nearby_stores",
-        description="매물 주변 편의점 목록을 조회합니다.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "property_id": types.Schema(type="INTEGER", description="매물 ID"),
-                "radius": types.Schema(type="INTEGER", description="반경 미터 (기본 500)"),
+            "required": ["property_id"],
+        },
+    },
+    {
+        "name": "get_nearby_stores",
+        "description": "매물 주변 편의점 목록을 조회합니다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "property_id": {"type": "integer", "description": "매물 ID"},
+                "radius": {"type": "integer", "description": "반경 미터 (기본 500)"},
             },
-            required=["property_id"],
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="get_nearby_transit",
-        description="매물 주변 지하철역, 버스정류장을 조회합니다.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "property_id": types.Schema(type="INTEGER", description="매물 ID"),
-                "radius": types.Schema(type="INTEGER", description="반경 미터 (기본 1000)"),
+            "required": ["property_id"],
+        },
+    },
+    {
+        "name": "get_nearby_transit",
+        "description": "매물 주변 지하철역, 버스정류장을 조회합니다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "property_id": {"type": "integer", "description": "매물 ID"},
+                "radius": {"type": "integer", "description": "반경 미터 (기본 1000)"},
             },
-            required=["property_id"],
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="calc_route",
-        description="두 지점 간 도보 경로를 계산합니다. 출발/도착 좌표 필요.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "start_lat": types.Schema(type="NUMBER", description="출발 위도"),
-                "start_lng": types.Schema(type="NUMBER", description="출발 경도"),
-                "end_lat": types.Schema(type="NUMBER", description="도착 위도"),
-                "end_lng": types.Schema(type="NUMBER", description="도착 경도"),
+            "required": ["property_id"],
+        },
+    },
+    {
+        "name": "calc_route",
+        "description": "두 지점 간 도보 경로를 계산합니다. 출발/도착 좌표 필요.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_lat": {"type": "number", "description": "출발 위도"},
+                "start_lng": {"type": "number", "description": "출발 경도"},
+                "end_lat": {"type": "number", "description": "도착 위도"},
+                "end_lng": {"type": "number", "description": "도착 경도"},
             },
-            required=["start_lat", "start_lng", "end_lat", "end_lng"],
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="recommend",
-        description="조건에 맞는 자취방을 추천합니다. 보증금/월세 범위와 교통/시설/안전 가중치 지정 가능.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "min_deposit": types.Schema(type="INTEGER", description="최소 보증금 (만원, 기본 0)"),
-                "max_deposit": types.Schema(type="INTEGER", description="최대 보증금 (만원, 기본 50000)"),
-                "min_rent": types.Schema(type="INTEGER", description="최소 월세 (만원, 기본 0)"),
-                "max_rent": types.Schema(type="INTEGER", description="최대 월세 (만원, 기본 500)"),
-                "w_transit": types.Schema(type="NUMBER", description="교통 가중치 0~10 (기본 5)"),
-                "w_facility": types.Schema(type="NUMBER", description="시설 가중치 0~10 (기본 5)"),
-                "w_safety": types.Schema(type="NUMBER", description="안전 가중치 0~10 (기본 5)"),
-                "limit": types.Schema(type="INTEGER", description="결과 수 (기본 5)"),
+            "required": ["start_lat", "start_lng", "end_lat", "end_lng"],
+        },
+    },
+    {
+        "name": "recommend",
+        "description": "조건에 맞는 자취방을 추천합니다. 보증금/월세 범위와 교통/시설/안전 가중치 지정 가능.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "min_deposit": {"type": "integer", "description": "최소 보증금 (만원, 기본 0)"},
+                "max_deposit": {"type": "integer", "description": "최대 보증금 (만원, 기본 50000)"},
+                "min_rent": {"type": "integer", "description": "최소 월세 (만원, 기본 0)"},
+                "max_rent": {"type": "integer", "description": "최대 월세 (만원, 기본 500)"},
+                "w_transit": {"type": "number", "description": "교통 가중치 0~10 (기본 5)"},
+                "w_facility": {"type": "number", "description": "시설 가중치 0~10 (기본 5)"},
+                "w_safety": {"type": "number", "description": "안전 가중치 0~10 (기본 5)"},
+                "limit": {"type": "integer", "description": "결과 수 (기본 5)"},
             },
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="search_news",
-        description="부동산 관련 뉴스를 검색합니다.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "q": types.Schema(type="STRING", description="검색어"),
-                "category": types.Schema(
-                    type="STRING",
-                    description="카테고리: 부동산, 교통, 교육, 청년정책, 개발",
-                ),
+        },
+    },
+    {
+        "name": "search_news",
+        "description": "부동산 관련 뉴스를 검색합니다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "description": "검색어"},
+                "category": {
+                    "type": "string",
+                    "description": "카테고리: 부동산, 교통, 교육, 청년정책, 개발",
+                },
             },
-        ),
-    ),
-    types.FunctionDeclaration(
-        name="get_similar_properties",
-        description=(
+        },
+    },
+    {
+        "name": "get_similar_properties",
+        "description": (
             "사용자가 클릭한 매물들과 유사한 매물을 추천합니다. "
             "'나한테 맞는 매물 추천해줘', '비슷한 매물 더 보여줘' 같은 요청에 사용. "
             "클릭 이력이 부족하거나 선호 패턴이 불명확하면 빈 결과가 반환됩니다."
         ),
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={
-                "session_id": types.Schema(type="STRING", description="사용자 세션 ID"),
-                "limit": types.Schema(type="INTEGER", description="추천 매물 수 (기본 5)"),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string", "description": "사용자 세션 ID"},
+                "limit": {"type": "integer", "description": "추천 매물 수 (기본 5)"},
             },
-            required=["session_id"],
-        ),
-    ),
-])
+            "required": ["session_id"],
+        },
+    },
+]
 
 
 # ── Tool 실행 함수 ────────────────────────────────────────────
@@ -273,7 +274,6 @@ def _extract_property_cards(tool_results: list[dict]) -> list[dict]:
     for result in tool_results:
         items = result.get("items", [])
         for item in items[:3]:
-            # 일반 매물 검색 결과 (id 키)
             pid = item.get("id") or item.get("property_id")
             if pid and ("deposit" in item or "monthly_rent" in item):
                 cards.append({
@@ -293,7 +293,6 @@ class ChatRequest(BaseModel):
     message: str = Field(..., description="사용자 메시지")
 
 
-
 # ── API 엔드포인트 ────────────────────────────────────────────
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
@@ -306,77 +305,64 @@ def chat(req: ChatRequest):
     # 2) 사용자 메시지 추가
     history.append({"role": "user", "content": req.message})
 
-    # 3) Gemini용 contents 변환
-    contents = []
-    for msg in history:
-        role = "user" if msg["role"] == "user" else "model"
-        contents.append(types.Content(
-            role=role,
-            parts=[types.Part.from_text(text=msg["content"])],
-        ))
+    # 3) Claude용 messages 구성 (저장된 텍스트 히스토리)
+    messages = [{"role": m["role"], "content": m["content"]} for m in history]
 
-    # 4) Gemini API 호출
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            tools=[TOOLS],
-        ),
-    )
-
-    # 5) Function calling 루프
+    # 4) Tool calling 루프
     tool_results_for_cards = []
-    max_iterations = 5
-    iteration = 0
+    response = None
 
-    while iteration < max_iterations:
-        iteration += 1
-        part = response.candidates[0].content.parts[0]
-
-        if not part.function_call:
-            break
-
-        # tool 실행
-        fn_name = part.function_call.name
-        fn_args = dict(part.function_call.args) if part.function_call.args else {}
-
-        try:
-            result = _exec_tool(fn_name, fn_args)
-            result_dict = _serialize(result)
-            tool_results_for_cards.append(result_dict)
-        except HTTPException as e:
-            result_dict = {"error": e.detail}
-        except Exception as e:
-            result_dict = {"error": str(e)}
-
-        # tool 결과를 Gemini에게 전달
-        response = client.models.generate_content(
+    for _ in range(5):
+        response = client.messages.create(
             model=MODEL,
-            contents=contents + [
-                response.candidates[0].content,
-                types.Content(
-                    role="user",
-                    parts=[types.Part.from_function_response(
-                        name=fn_name,
-                        response=result_dict,
-                    )],
-                ),
-            ],
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                tools=[TOOLS],
-            ),
+            max_tokens=1024,
+            system=SYSTEM_PROMPT,
+            tools=TOOLS,
+            messages=messages,
         )
 
-    # 6) 최종 응답 추출
-    reply = response.candidates[0].content.parts[0].text or ""
+        if response.stop_reason != "tool_use":
+            break
 
-    # 7) 히스토리 저장
+        # assistant 메시지 추가 (tool_use 블록 포함)
+        messages.append({"role": "assistant", "content": response.content})
+
+        # 모든 tool_use 블록 처리
+        tool_result_blocks = []
+        for block in response.content:
+            if block.type != "tool_use":
+                continue
+            try:
+                result = _exec_tool(block.name, block.input)
+                result_dict = _serialize(result)
+                tool_results_for_cards.append(result_dict)
+                tool_result_blocks.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": json.dumps(result_dict, ensure_ascii=False, default=str),
+                })
+            except Exception as e:
+                tool_result_blocks.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": json.dumps({"error": str(e)}, ensure_ascii=False),
+                    "is_error": True,
+                })
+
+        messages.append({"role": "user", "content": tool_result_blocks})
+
+    # 5) 최종 텍스트 응답 추출
+    reply = ""
+    if response:
+        for block in response.content:
+            if hasattr(block, "text"):
+                reply += block.text
+
+    # 6) 히스토리 저장 (텍스트만)
     history.append({"role": "assistant", "content": reply})
     _save_session(session_id, history)
 
-    # 8) 매물 카드 추출
+    # 7) 매물 카드 추출
     property_cards = _extract_property_cards(tool_results_for_cards)
 
     return {
