@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-ES_URL = os.getenv("ES_URL", "http://localhost:9200")
+ES_URL = os.getenv("ES_URL", "https://my-elasticsearch-project-be9041.es.us-central1.gcp.elastic.cloud:443")
 es = Elasticsearch(ES_URL)
 
 PROPERTIES_INDEX = "properties"
