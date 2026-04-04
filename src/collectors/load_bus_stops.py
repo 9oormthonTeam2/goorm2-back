@@ -1,14 +1,10 @@
 """
-유해시설 CSV → facilities DB 적재
-실행: python -m src.collectors.load_bus_stops [csv_path]
+버스 정류장 CSV → bus_stops DB 적재
+실행: python -m src.collectors.load_bus_stops <csv_path>
 """
 import sys
-from pathlib import Path
-
-# 프로젝트 루트를 sys.path에 추가 (직접 실행 호환)
-_root = str(Path(__file__).resolve().parents[2])
-if _root not in sys.path:
-    sys.path.insert(0, _root)
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import pandas as pd
 from sqlalchemy import text
@@ -16,7 +12,7 @@ from src.db import engine
 
 CSV_PATH = sys.argv[1] if len(sys.argv) > 1 else (
     '/Users/parkhyunsik/Downloads/'
-    '식품_단란주점영업_서울특별시경기도-simple.csv'
+    '식품_유흥주점영업_서울특별시경기도-simple.csv'
 )
 
 if __name__ == '__main__':
