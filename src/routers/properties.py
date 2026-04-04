@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api", tags=["properties"])
 @router.get('/properties', response_model=PropertiesResponse)
 def get_properties(
     q:               Optional[str]       = Query(None, description="단지명·주소 검색"),
-    gu:              Optional[list[str]] = Query(None, description="강남구, 서초구, 송파구"),
+    gu:              Optional[list[str]] = Query(None, description="강남, 서초, 송파"),
     property_type:   Optional[list[str]] = Query(None, description="아파트, 오피스텔, 연립다세대, 단독다가구"),
     trade_type:      Optional[list[str]] = Query(None, description="월세, 전세"),
     min_deposit:     Optional[int]       = Query(None, ge=0, description="최소 보증금 (만원)"),

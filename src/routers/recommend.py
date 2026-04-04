@@ -9,7 +9,7 @@ router = APIRouter(prefix="/api", tags=["recommend"])
 
 # ── Request 모델 ──────────────────────────────────────────────
 class RecommendRequest(BaseModel):
-    gu:           list[str]  = Field(default=[], description="구 필터 (예: ['강남구'])")
+    gu:           list[str]  = Field(default=[], description="지역 이름 필터 (예: ['강남'])")
     trade_type:   list[str]  = Field(default=[], description="거래유형 필터 (예: ['월세'])")
     min_deposit:  int        = Field(0,     description="최소 보증금 (만원)")
     max_deposit:  int        = Field(99999, description="최대 보증금 (만원)")
@@ -63,22 +63,22 @@ def recommend(req: RecommendRequest):
                 LEFT JOIN subway_stations s ON ST_DWithin(fp.geog, s.geog, 1000)
                 GROUP BY fp.id
             ),
-            -- 2) 버스정류장: 반경 1km
+            -- 2) 버스정류장: 반경 500m
             bus_agg AS (
                 SELECT fp.id,
                        COUNT(*)                           AS cnt,
                        MIN(ST_Distance(fp.geog, b.geog)) AS nearest
                 FROM fp
-                LEFT JOIN bus_stops b ON ST_DWithin(fp.geog, b.geog, 1000)
+                LEFT JOIN bus_stops b ON ST_DWithin(fp.geog, b.geog, 500)
                 GROUP BY fp.id
             ),
-            -- 3) 편의점: 반경 500m
+            -- 3) 편의점: 반경 300m
             conv_agg AS (
                 SELECT fp.id,
                        COUNT(*)                           AS cnt,
                        MIN(ST_Distance(fp.geog, c.geog)) AS nearest
                 FROM fp
-                LEFT JOIN convenience_stores c ON ST_DWithin(fp.geog, c.geog, 500)
+                LEFT JOIN convenience_stores c ON ST_DWithin(fp.geog, c.geog, 300)
                 GROUP BY fp.id
             ),
             -- 4) 파출소(안전시설): 반경 1km
