@@ -32,83 +32,121 @@ def recommend(req: RecommendRequest):
 
     with engine.connect() as conn:
         rows = conn.execute(text("""
+            WITH
+            -- 0) 조건에 맞는 매물만 먼저 추림 (이후 JOIN 대상 축소)
+            fp AS (
+                SELECT id, geog, title, address, deposit, monthly_rent,
+                       trade_type, exclusive_area, floor, build_year,
+                       latitude, longitude
+                FROM properties
+                WHERE geog IS NOT NULL
+                  AND deposit      BETWEEN :min_dep  AND :max_dep
+                  AND monthly_rent BETWEEN :min_rent AND :max_rent
+                  AND (:property_ids_empty OR id = ANY(:property_ids))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM facilities f
+                      WHERE f.is_harmful = true
+                        AND f.geog IS NOT NULL
+                        AND ST_DWithin(properties.geog, f.geog, :harmful_radius)
+                  )
+            ),
+            -- 1) 지하철: 반경 1km 내 COUNT + 최근접 거리 (인덱스 한 번만 탐색)
+            sub_agg AS (
+                SELECT fp.id,
+                       COUNT(s.id)                       AS cnt,
+                       MIN(ST_Distance(fp.geog, s.geog)) AS nearest
+                FROM fp
+                LEFT JOIN subway_stations s ON ST_DWithin(fp.geog, s.geog, 1000)
+                GROUP BY fp.id
+            ),
+            -- 2) 버스정류장: 반경 1km
+            bus_agg AS (
+                SELECT fp.id,
+                       COUNT(b.id)                       AS cnt,
+                       MIN(ST_Distance(fp.geog, b.geog)) AS nearest
+                FROM fp
+                LEFT JOIN bus_stops b ON ST_DWithin(fp.geog, b.geog, 1000)
+                GROUP BY fp.id
+            ),
+            -- 3) 편의점: 반경 500m
+            conv_agg AS (
+                SELECT fp.id,
+                       COUNT(c.id)                       AS cnt,
+                       MIN(ST_Distance(fp.geog, c.geog)) AS nearest
+                FROM fp
+                LEFT JOIN convenience_stores c ON ST_DWithin(fp.geog, c.geog, 500)
+                GROUP BY fp.id
+            ),
+            -- 4) 파출소(안전시설): 반경 1km
+            pol_agg AS (
+                SELECT fp.id,
+                       COUNT(f.id)                       AS cnt,
+                       MIN(ST_Distance(fp.geog, f.geog)) AS nearest
+                FROM fp
+                LEFT JOIN facilities f ON ST_DWithin(fp.geog, f.geog, 1000)
+                                       AND f.is_harmful = false
+                                       AND f.geog IS NOT NULL
+                GROUP BY fp.id
+            ),
+            -- 5) CCTV: 반경 1km
+            cctv_agg AS (
+                SELECT fp.id,
+                       COUNT(cc.id)                       AS cnt,
+                       MIN(ST_Distance(fp.geog, cc.geog)) AS nearest
+                FROM fp
+                LEFT JOIN cctv cc ON ST_DWithin(fp.geog, cc.geog, 1000)
+                GROUP BY fp.id
+            )
             SELECT
-                p.id, p.title, p.address, p.deposit, p.monthly_rent,
-                p.trade_type, p.exclusive_area, p.floor, p.build_year,
-                p.latitude, p.longitude,
-                transit.score_transit,
-                transit.nearest_subway_m,
-                transit.nearest_bus_m,
-                fac.score_facility,
-                safety.score_safety,
-                :wt * transit.score_transit
-              + :wf * fac.score_facility
-              + :ws * safety.score_safety AS total_score
-            FROM properties p
-            -- 교통 점수: 지하철 60% + 버스 40%
-            LEFT JOIN LATERAL (
-                WITH sub AS (
-                    SELECT COUNT(*) AS cnt,
-                           MIN(ST_Distance(p.geog, s.geog)) AS nearest
-                    FROM subway_stations s
-                    WHERE ST_DWithin(p.geog, s.geog, 1000)
-                ),
-                bus AS (
-                    SELECT COUNT(*) AS cnt,
-                           MIN(ST_Distance(p.geog, b.geog)) AS nearest
-                    FROM bus_stops b
-                    WHERE ST_DWithin(p.geog, b.geog, 1000)
-                )
-                SELECT
-                    ROUND((
-                        (LEAST(100, sub.cnt * 20) * 0.5 + GREATEST(0, (1000 - COALESCE(sub.nearest, 1000)) / 10) * 0.5) * 0.6
-                      + (LEAST(100, bus.cnt * 5)  * 0.5 + GREATEST(0, (1000 - COALESCE(bus.nearest,  1000)) / 10) * 0.5) * 0.4
-                    )::numeric, 2) AS score_transit,
-                    sub.nearest AS nearest_subway_m,
-                    bus.nearest AS nearest_bus_m
-                FROM sub, bus
-            ) transit ON true
-            -- 시설 점수: 편의점 반경 500m
-            LEFT JOIN LATERAL (
-                SELECT ROUND((
-                    LEAST(100, COUNT(*) * 20) * 0.5
-                  + GREATEST(0, (500 - COALESCE(MIN(ST_Distance(p.geog, c.geog)), 500)) / 5) * 0.5
-                )::numeric, 2) AS score_facility
-                FROM convenience_stores c
-                WHERE ST_DWithin(p.geog, c.geog, 500)
-            ) fac ON true
-            -- 안전 점수: 파출소 50% + CCTV 50%
-            LEFT JOIN LATERAL (
-                WITH pol AS (
-                    SELECT COUNT(*) AS cnt,
-                           MIN(ST_Distance(p.geog, f.geog)) AS nearest
-                    FROM facilities f
-                    WHERE f.is_harmful = false
-                      AND f.geog IS NOT NULL
-                      AND ST_DWithin(p.geog, f.geog, 1000)
-                ),
-                cv AS (
-                    SELECT COUNT(*) AS cnt,
-                           MIN(ST_Distance(p.geog, cc.geog)) AS nearest
-                    FROM cctv cc
-                    WHERE ST_DWithin(p.geog, cc.geog, 1000)
-                )
-                SELECT ROUND((
-                    (LEAST(100, pol.cnt * 25) * 0.5 + GREATEST(0, (1000 - COALESCE(pol.nearest, 1000)) / 10) * 0.5) * 0.5
-                  + (LEAST(100, cv.cnt  * 2)  * 0.5 + GREATEST(0, (1000 - COALESCE(cv.nearest,  1000)) / 10) * 0.5) * 0.5
-                )::numeric, 2) AS score_safety
-                FROM pol, cv
-            ) safety ON true
-            WHERE p.geog IS NOT NULL
-              AND p.deposit      BETWEEN :min_dep  AND :max_dep
-              AND p.monthly_rent BETWEEN :min_rent AND :max_rent
-              AND (:property_ids_empty OR p.id = ANY(:property_ids))
-              AND NOT EXISTS (
-                  SELECT 1 FROM facilities f
-                  WHERE f.is_harmful = true
-                    AND f.geog IS NOT NULL
-                    AND ST_DWithin(p.geog, f.geog, :harmful_radius)
-              )
+                fp.id, fp.title, fp.address, fp.deposit, fp.monthly_rent,
+                fp.trade_type, fp.exclusive_area, fp.floor, fp.build_year,
+                fp.latitude, fp.longitude,
+                -- 교통 점수 (지하철 60% + 버스 40%)
+                ROUND((
+                    (LEAST(100, COALESCE(sa.cnt,0) * 20) * 0.5
+                   + GREATEST(0, (1000 - COALESCE(sa.nearest, 1000)) / 10) * 0.5) * 0.6
+                  + (LEAST(100, COALESCE(ba.cnt,0) * 5)  * 0.5
+                   + GREATEST(0, (1000 - COALESCE(ba.nearest, 1000))  / 10) * 0.5) * 0.4
+                )::numeric, 2) AS score_transit,
+                sa.nearest AS nearest_subway_m,
+                ba.nearest AS nearest_bus_m,
+                -- 시설 점수 (편의점)
+                ROUND((
+                    LEAST(100, COALESCE(ca.cnt,0) * 20) * 0.5
+                  + GREATEST(0, (500 - COALESCE(ca.nearest, 500)) / 5) * 0.5
+                )::numeric, 2) AS score_facility,
+                -- 안전 점수 (파출소 50% + CCTV 50%)
+                ROUND((
+                    (LEAST(100, COALESCE(pa.cnt,0) * 25) * 0.5
+                   + GREATEST(0, (1000 - COALESCE(pa.nearest, 1000)) / 10) * 0.5) * 0.5
+                  + (LEAST(100, COALESCE(cv.cnt,0) * 2)  * 0.5
+                   + GREATEST(0, (1000 - COALESCE(cv.nearest, 1000))  / 10) * 0.5) * 0.5
+                )::numeric, 2) AS score_safety,
+                -- 최종 점수
+                ROUND((
+                    :wt * (
+                        (LEAST(100, COALESCE(sa.cnt,0) * 20) * 0.5
+                       + GREATEST(0, (1000 - COALESCE(sa.nearest, 1000)) / 10) * 0.5) * 0.6
+                      + (LEAST(100, COALESCE(ba.cnt,0) * 5)  * 0.5
+                       + GREATEST(0, (1000 - COALESCE(ba.nearest, 1000))  / 10) * 0.5) * 0.4
+                    )
+                  + :wf * (
+                        LEAST(100, COALESCE(ca.cnt,0) * 20) * 0.5
+                      + GREATEST(0, (500 - COALESCE(ca.nearest, 500)) / 5) * 0.5
+                    )
+                  + :ws * (
+                        (LEAST(100, COALESCE(pa.cnt,0) * 25) * 0.5
+                       + GREATEST(0, (1000 - COALESCE(pa.nearest, 1000)) / 10) * 0.5) * 0.5
+                      + (LEAST(100, COALESCE(cv.cnt,0) * 2)  * 0.5
+                       + GREATEST(0, (1000 - COALESCE(cv.nearest, 1000))  / 10) * 0.5) * 0.5
+                    )
+                )::numeric, 2) AS total_score
+            FROM fp
+            LEFT JOIN sub_agg  sa ON fp.id = sa.id
+            LEFT JOIN bus_agg  ba ON fp.id = ba.id
+            LEFT JOIN conv_agg ca ON fp.id = ca.id
+            LEFT JOIN pol_agg  pa ON fp.id = pa.id
+            LEFT JOIN cctv_agg cv ON fp.id = cv.id
             ORDER BY total_score DESC
             LIMIT :limit
         """), {
