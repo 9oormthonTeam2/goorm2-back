@@ -154,13 +154,13 @@ def get_property(property_id: int):
 
         # 최근 3개 실거래 내역 (중복 제거)
         tx_rows = conn.execute(text("""
-            SELECT DISTINCT
+            SELECT DISTINCT ON (deal_year, deal_month, deposit, monthly_rent)
                 deal_year, deal_month,
                 ROUND(deposit::numeric, 0)      AS deposit,
                 ROUND(monthly_rent::numeric, 0) AS monthly_rent
             FROM lease_transactions
             WHERE address = :addr
-            ORDER BY deal_year DESC, deal_month DESC, deal_day DESC
+            ORDER BY deal_year DESC, deal_month DESC, deposit DESC, monthly_rent DESC
             LIMIT 3
         """), {'addr': prop['address']}).mappings().all()
 
