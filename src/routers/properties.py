@@ -126,7 +126,7 @@ def get_property(property_id: int):
             SELECT
                 id, source_id, danji_id, property_type, title, address,
                 exclusive_area, floor, build_year, deposit, monthly_rent,
-                trade_type, latitude, longitude, region, url, price,
+                trade_type, latitude, longitude, region, url,
                 created_at, updated_at
             FROM properties
             WHERE id = :id
