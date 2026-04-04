@@ -162,8 +162,10 @@ class RecommendItem(BaseModel):
     longitude: Optional[float] = None
     total_score: float
     scores: ScoreDetail
-    nearest_subway_m: Optional[float] = None
-    nearest_bus_m: Optional[float] = None
+    subway_walk_min: Optional[float] = None   # 가장 가까운 지하철역 도보 시간(분)
+    bus_stops_500m: Optional[int] = None      # 반경 500m 내 버스정류장 수
+    conv_walk_min: Optional[float] = None     # 가장 가까운 편의점 도보 시간(분)
+    safety_count_500m: Optional[int] = None   # 반경 500m 내 경찰서+CCTV 수
 
 class RecommendResponse(BaseModel):
     total: int

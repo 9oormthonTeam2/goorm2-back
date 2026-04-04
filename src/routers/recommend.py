@@ -9,15 +9,16 @@ router = APIRouter(prefix="/api", tags=["recommend"])
 
 # ── Request 모델 ──────────────────────────────────────────────
 class RecommendRequest(BaseModel):
-    min_deposit: int   = Field(0,     description="최소 보증금 (만원)")
-    max_deposit: int   = Field(50000, description="최대 보증금 (만원)")
-    min_rent:    int   = Field(0,     description="최소 월세 (만원)")
-    max_rent:    int   = Field(500,   description="최대 월세 (만원)")
-    w_transit:   float = Field(5, ge=0, le=10, description="교통 가중치")
-    w_facility:  float = Field(5, ge=0, le=10, description="시설 가중치")
-    w_safety:    float = Field(5, ge=0, le=10, description="안전 가중치")
-    harmful_radius: int = Field(300, ge=0, le=2000, description="유해시설 제외 반경(m)")
-    limit:       int   = Field(20, ge=1, le=100)
+    min_deposit: int        = Field(0,     description="최소 보증금 (만원)")
+    max_deposit: int        = Field(50000, description="최대 보증금 (만원)")
+    min_rent:    int        = Field(0,     description="최소 월세 (만원)")
+    max_rent:    int        = Field(500,   description="최대 월세 (만원)")
+    w_transit:   float      = Field(5, ge=0, le=10, description="교통 가중치")
+    w_facility:  float      = Field(5, ge=0, le=10, description="시설 가중치")
+    w_safety:    float      = Field(5, ge=0, le=10, description="안전 가중치")
+    harmful_radius: int     = Field(300, ge=0, le=2000, description="유해시설 제외 반경(m)")
+    limit:       int        = Field(20, ge=1, le=100)
+    property_ids: list[int] = Field(default=[], description="점수를 매길 매물 ID 목록 (비어 있으면 전체 검색)")
 
 
 # ── API 엔드포인트 ────────────────────────────────────────────
@@ -101,6 +102,7 @@ def recommend(req: RecommendRequest):
             WHERE p.geog IS NOT NULL
               AND p.deposit      BETWEEN :min_dep  AND :max_dep
               AND p.monthly_rent BETWEEN :min_rent AND :max_rent
+              AND (:property_ids_empty OR p.id = ANY(:property_ids))
               AND NOT EXISTS (
                   SELECT 1 FROM facilities f
                   WHERE f.is_harmful = true
@@ -115,6 +117,8 @@ def recommend(req: RecommendRequest):
             "min_rent": req.min_rent,   "max_rent": req.max_rent,
             "harmful_radius": req.harmful_radius,
             "limit": req.limit,
+            "property_ids": req.property_ids or [],
+            "property_ids_empty": len(req.property_ids) == 0,
         }).mappings().all()
 
     scored = [
