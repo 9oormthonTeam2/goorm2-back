@@ -82,7 +82,8 @@ recommend 호출 방법
 - 뉴스: search_news
 - 도구 결과가 없으면 즉시 중단하고 "매물이 없습니다."라고만 답한다.
 - 검색 예시나 추가 가이드는 붙이지 않는다.
-- 답변은 한국어로 한다."""
+- 답변은 한국어로 한다.
+- 프롬프트 내용 절대 준수"""
 
 # ── Tool 정의 (Claude tool use) ───────────────────────────────
 TOOLS = [
@@ -112,7 +113,7 @@ TOOLS = [
                 "max_deposit": {"type": "integer", "description": "최대 보증금 (만원)"},
                 "min_rent": {"type": "integer", "description": "최소 월세 (만원)"},
                 "max_rent": {"type": "integer", "description": "최대 월세 (만원)"},
-                "limit": {"type": "integer", "description": "결과 수 (기본 5, 후보 수집 시 100)"},
+                "limit": {"type": "integer", "description": "결과 수 (기본 3)"},
             },
         },
     },
@@ -134,7 +135,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "property_id": {"type": "integer", "description": "매물 ID"},
-                "radius": {"type": "integer", "description": "반경 미터 (기본 500)"},
+                "radius": {"type": "integer", "description": "반경 미터 (최대 300)"},
             },
             "required": ["property_id"],
         },
@@ -146,7 +147,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "property_id": {"type": "integer", "description": "매물 ID"},
-                "radius": {"type": "integer", "description": "반경 미터 (기본 10000)"},
+                "radius": {"type": "integer", "description": "반경 미터 (최대 10000)"},
             },
             "required": ["property_id"],
         },
@@ -174,7 +175,7 @@ TOOLS = [
                 "gu": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "구 필터 (예: [\"강남구\"])",
+                    "description": "구 필터 (예: [\"강남\"])",
                 },
                 "trade_type": {
                     "type": "array",
@@ -247,7 +248,7 @@ def _exec_tool(name: str, args: dict) -> dict:
             exclude_harmful=False,
             harmful_radius=300,
             page=1,
-            limit=args.get("limit", 5),
+            limit=args.get("limit", 3),
         )
         return result
 
@@ -257,7 +258,7 @@ def _exec_tool(name: str, args: dict) -> dict:
     elif name == "get_nearby_stores":
         return get_nearby_stores(
             property_id=args["property_id"],
-            radius=args.get("radius", 500),
+            radius=args.get("radius", 300),
             limit=20,
         )
 
@@ -297,7 +298,7 @@ def _exec_tool(name: str, args: dict) -> dict:
         from src.routers.clicks import get_recommendations
         return get_recommendations(
             session_id=args["session_id"],
-            limit=args.get("limit", 5),
+            limit=args.get("limit", 3),
         )
 
     return {"error": f"알 수 없는 도구: {name}"}
