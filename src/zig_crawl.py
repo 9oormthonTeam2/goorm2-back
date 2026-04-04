@@ -77,10 +77,17 @@ def fetch_items(danji_id: int, property_type: str = '오피스텔') -> list[dict
         "?salesPriceMin=0&depositMin=0&rentMin=0"
     )
     list_res = requests.get(list_url, headers=HEADERS, timeout=10)
+    print(f"[DEBUG] list URL: {list_url}")
+    print(f"[DEBUG] status: {list_res.status_code}")
     if list_res.status_code != 200:
+        print(f"[DEBUG] 응답 내용: {list_res.text[:500]}")
         return None
 
-    items_data = list_res.json().get('items', [])
+    raw = list_res.json()
+    print(f"[DEBUG] 응답 최상위 키: {list(raw.keys())}")
+    items_data = raw.get('items', [])
+    if items_data:
+        print(f"[DEBUG] items[0] 샘플: {items_data[0]}")
     item_ids = [i.get('id') for i in items_data if i.get('id')]
     print(f"매물 ID 수 (단지 {danji_id} / {property_type}): {len(item_ids)}")
     if not item_ids:
@@ -92,7 +99,12 @@ def fetch_items(danji_id: int, property_type: str = '오피스텔') -> list[dict
         json={"itemIds": item_ids[:100]},
         timeout=10
     )
-    items = detail_res.json().get('items', [])
+    print(f"[DEBUG] detail status: {detail_res.status_code}")
+    raw_detail = detail_res.json()
+    print(f"[DEBUG] detail 최상위 키: {list(raw_detail.keys())}")
+    items = raw_detail.get('items', [])
+    if items:
+        print(f"[DEBUG] items[0] 키: {list(items[0].keys())}")
     print(f"상세 매물 수: {len(items)}")
 
     result = []
