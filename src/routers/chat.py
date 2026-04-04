@@ -4,6 +4,7 @@ import uuid
 from typing import Optional
 import anthropic
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from src.db import engine
@@ -382,26 +383,10 @@ class ChatRequest(BaseModel):
     message: str = Field(..., description="사용자 메시지")
 
 
-# ── API 엔드포인트 ────────────────────────────────────────────
-@router.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
-    session_id = req.session_id or str(uuid.uuid4())
-
-    # 1) 이전 대화 로드 (최근 20턴만 유지)
-    history = _load_session(session_id)
-    history = history[-20:]
-
-    # 2) 사용자 메시지 추가
-    history.append({"role": "user", "content": req.message})
-
-    # 3) Claude용 messages 구성 (저장된 텍스트 히스토리)
-    messages = [{"role": m["role"], "content": m["content"]} for m in history]
-
-    # 4) Tool calling 루프
-    tool_results_for_cards = []
-    response = None
-
-    for _ in range(5):
+# ── 공통: tool-use 루프 (비스트리밍) ─────────────────────────
+def _run_tool_loop(messages: list, tool_results_for_cards: list) -> bool:
+    """tool_use가 끝날 때까지 최대 4라운드 실행. 텍스트 응답이 나오면 True 반환."""
+    for _ in range(4):
         response = client.messages.create(
             model=MODEL,
             max_tokens=2048,
@@ -411,12 +396,12 @@ def chat(req: ChatRequest):
         )
 
         if response.stop_reason != "tool_use":
-            break
+            # 최종 텍스트가 이미 나온 경우 (tool 없이 바로 답한 경우)
+            messages.append({"role": "assistant", "content": response.content})
+            return True  # 스트리밍 불필요, 이미 완료
 
-        # assistant 메시지 추가 (tool_use 블록 포함)
         messages.append({"role": "assistant", "content": response.content})
 
-        # 모든 tool_use 블록 처리
         tool_result_blocks = []
         for block in response.content:
             if block.type != "tool_use":
@@ -440,22 +425,104 @@ def chat(req: ChatRequest):
 
         messages.append({"role": "user", "content": tool_result_blocks})
 
-    # 5) 최종 텍스트 응답 추출
+    return False  # 4라운드 후 아직 tool_use 중 → 스트리밍으로 마무리
+
+
+# ── SSE 헬퍼 ──────────────────────────────────────────────────
+def _sse(event_type: str, data: dict) -> str:
+    return f"data: {json.dumps({'type': event_type, **data}, ensure_ascii=False)}\n\n"
+
+
+# ── 스트리밍 엔드포인트 ───────────────────────────────────────
+@router.post("/chat/stream")
+def chat_stream(req: ChatRequest):
+    def generate():
+        session_id = req.session_id or str(uuid.uuid4())
+
+        history = _load_session(session_id)
+        history = history[-20:]
+        history.append({"role": "user", "content": req.message})
+        messages = [{"role": m["role"], "content": m["content"]} for m in history]
+
+        tool_results_for_cards: list[dict] = []
+
+        # 1) tool-use 루프 (blocking — DB 조회라 빠름)
+        already_done = _run_tool_loop(messages, tool_results_for_cards)
+
+        reply = ""
+
+        if already_done:
+            # tool 없이 바로 텍스트를 반환한 경우 — messages[-1]이 assistant 응답
+            last = messages[-1]["content"]
+            for block in (last if isinstance(last, list) else [last]):
+                text_val = block.text if hasattr(block, "text") else (block.get("text") if isinstance(block, dict) else "")
+                if text_val:
+                    reply += text_val
+                    yield _sse("text", {"content": text_val})
+        else:
+            # 2) 최종 텍스트를 스트리밍
+            with client.messages.stream(
+                model=MODEL,
+                max_tokens=2048,
+                system=SYSTEM_PROMPT,
+                tools=TOOLS,
+                messages=messages,
+            ) as stream:
+                for chunk in stream.text_stream:
+                    reply += chunk
+                    yield _sse("text", {"content": chunk})
+
+        # 3) 히스토리 저장
+        history.append({"role": "assistant", "content": reply})
+        _save_session(session_id, history)
+
+        # 4) 매물 카드 전송
+        cards = _extract_property_cards(tool_results_for_cards)
+        yield _sse("cards", {"items": cards})
+
+        # 5) 완료 신호
+        yield _sse("done", {"session_id": session_id})
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ── 기존 엔드포인트 (하위 호환) ───────────────────────────────
+@router.post("/chat", response_model=ChatResponse)
+def chat(req: ChatRequest):
+    session_id = req.session_id or str(uuid.uuid4())
+    history = _load_session(session_id)
+    history = history[-20:]
+    history.append({"role": "user", "content": req.message})
+    messages = [{"role": m["role"], "content": m["content"]} for m in history]
+
+    tool_results_for_cards: list[dict] = []
+    _run_tool_loop(messages, tool_results_for_cards)
+
+    # 마지막 assistant 응답에서 텍스트 추출
     reply = ""
-    if response:
+    last = messages[-1].get("content", [])
+    if isinstance(last, list):
+        for block in last:
+            text_val = block.text if hasattr(block, "text") else (block.get("text") if isinstance(block, dict) else "")
+            reply += text_val or ""
+    else:
+        response = client.messages.create(
+            model=MODEL, max_tokens=2048,
+            system=SYSTEM_PROMPT, tools=TOOLS, messages=messages,
+        )
         for block in response.content:
             if hasattr(block, "text"):
                 reply += block.text
 
-    # 6) 히스토리 저장 (텍스트만)
     history.append({"role": "assistant", "content": reply})
     _save_session(session_id, history)
-
-    # 7) 매물 카드 추출
-    property_cards = _extract_property_cards(tool_results_for_cards)
 
     return {
         "session_id": session_id,
         "reply": reply,
-        "property_cards": property_cards,
+        "property_cards": _extract_property_cards(tool_results_for_cards),
     }
